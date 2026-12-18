@@ -1,6 +1,15 @@
 {
   "block": 524288,
   "files": {
+    "bash": {
+      "key": "shared/toolchain/95d2cd808237ad7ef24a5e9e515b7e221d1ac1bd24edd952004cd65263696679/bash",
+      "size": 1051616,
+      "chunks": [
+        "caa5586e628ba5b77a1b94fc8f38254d4908b2a152ca47d4074ef1df8c025c0a",
+        "df28236d086d9143ed788d9d1c21b69f536351407f6a890ab7520a19d8bc586b",
+        "73e16fd800fbfb54b6653077b633596634731eea5e6588c2489797f177511450"
+      ]
+    },
     "jq": {
       "key": "shared/toolchain/8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309/jq",
       "size": 1797688,
@@ -9,6 +18,21 @@
         "8acbc66f38655ac04ca37370f08575ad727c62b80f4d22db233c42648d081eb7",
         "80283e71f2503b0bcdc88e347fcc3831a09496147aa35b4535b9e27d7ad7f452",
         "77bed09fcb7c550d00160a0ce2d1f87f97fa66d36c7cda1ae76b49c49ac3375b"
+      ]
+    },
+    "micropython": {
+      "key": "shared/toolchain/c02504b934482d3a1965022fd1b4203ea26aabcc4fe1c935d51194244db234f4/micropython",
+      "size": 198296,
+      "chunks": [
+        "c02504b934482d3a1965022fd1b4203ea26aabcc4fe1c935d51194244db234f4"
+      ]
+    },
+    "qjs": {
+      "key": "shared/toolchain/52b8a5240aad0316f1d6cb46b63e6f878c9dd05f9c071ec3b0f560575f2b7bd2/qjs",
+      "size": 821224,
+      "chunks": [
+        "c8d84e090f3bf3f6871631f48d9db34360628d3d9edcd81adcdfd1ec5820428b",
+        "244b9bafaf853703ec3d713dc750b67d4d7c232994f6fd5003e3d1cb167d2993"
       ]
     },
     "rg": {
@@ -24,6 +48,22 @@
         "63a620f1f68a22db88c307ae6b9d8d9904aed9dea1099021bb5ad8ac1049be0b",
         "3e87b9fee7521f1667493ada8d4a8c0b3ffd922f2454281bf4aa3fae159600c9",
         "5e1b6ec94e865d9aeb9d6e8315e6161de294e7988bd4c3ba3b30c79a4872ffcd"
+      ]
+    },
+    "sqlite3": {
+      "key": "shared/toolchain/21c29d973939f76bf54d8a6fd1c316ee97e5ed3819f6dc372298ec94daa3bea1/sqlite3",
+      "size": 1380872,
+      "chunks": [
+        "47c8f2e4d51933c0ce49d62ec66cf7d9bb79ea3081309e9fd7996cb2e088ac1b",
+        "4077aac7793ec43fa551a0ad7398b7050d255c4a47e27f20c784e84d2af4fdb4",
+        "bcab4c0c36c95f2f40cd1c1a0e82a40397e8e439184248da6f58aad4acfee19e"
+      ]
+    },
+    "tcc": {
+      "key": "shared/toolchain/418d6c1b12d752edd751bbe66b85076f03cd4fc5a0c8419e41ed981f6c6e6c38/tcc",
+      "size": 485376,
+      "chunks": [
+        "418d6c1b12d752edd751bbe66b85076f03cd4fc5a0c8419e41ed981f6c6e6c38"
       ]
     },
     "typst": {
