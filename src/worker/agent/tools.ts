@@ -7,8 +7,7 @@ import type { Draft } from './protocol.ts'
 
 type Store = Pick<DocumentStore, 'list' | 'read' | 'search' | 'stage' | 'changes' | 'freeze' | 'commit' | 'reject'>
 
-// A future sandbox receives only run-bound overlay operations. The VM
-// adapter must implement hard cancellation and bounded output at source.
+// The VM receives only run-bound overlay operations.
 export type Shell = (script: string, signal: AbortSignal, workspace: {
   list(): ReturnType<Store['list']>
   read(path: string): ReturnType<Store['read']>
@@ -104,7 +103,7 @@ export function workspaceTools(docs: Store, draft: Draft, save: (draft: Draft) =
       execute: ({path}) => stage(path, null),
     }),
     ...(shell ? { run_bash: tool({
-      description: 'Run a bounded shell script in the isolated draft workspace.',
+      description: 'Run a Linux script in /workspace with no network. Use rg, jq, awk, sed, sqlite3, qjs, micropython, tcc, typst or diff. 15s limit. Only successful commands stage UTF-8 file changes. Output PDFs in /workspace produce a staged .pdf.md link. Review all writes with commit_staging.',
       inputSchema: z.object({ script: z.string().min(1).max(16000) }),
       execute: async ({script}) => {
         const result = await shell(script, signal, workspace)

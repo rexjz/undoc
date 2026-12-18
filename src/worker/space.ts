@@ -1,13 +1,14 @@
 import { AIChatAgent, type ChatResponseResult, type OnChatMessageOptions } from '@cloudflare/ai-chat'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { type AgentContext, type Connection, type ConnectionContext } from 'agents'
-import { withoutContinueCheckpoint } from 'agents/chat'
+import { classifyProviderError, withoutContinueCheckpoint } from 'agents/chat'
 import { createAI, type CloudflareLanguageModelId } from 'agents/models/ai-sdk'
 import { convertToModelMessages, isToolUIPart, stepCountIs, streamText } from 'ai'
 import { compactSteps, instructions, recentHistory } from './agent/context.ts'
 import { matchesReview, parseFrame, question, route, validSelection, type Draft } from './agent/protocol.ts'
 import { Conversations } from './agent/sessions.ts'
 import { workspaceTools, type Shell } from './agent/tools.ts'
+import { createShell } from './sandbox/index.ts'
 import { DocumentStore } from './documents.ts'
 import type { Env } from './env.ts'
 import { HttpError, json, ok, readJson } from './http.ts'
@@ -59,8 +60,16 @@ export class SpaceDO extends AIChatAgent<Env> {
     const close = this.onClose.bind(this)
     this.onConnect = async (socket, context) => {
       const headers = context.request.headers
-      socket.setState({ user: headers.get('x-undoc-user'), space: headers.get('x-undoc-space'),
-        session: headers.get('x-undoc-session') })
+      const identity = { user: headers.get('x-undoc-user')!, space: headers.get('x-undoc-space')!,
+        session: headers.get('x-undoc-session')! }
+      socket.setState(identity)
+      // A membership change could already have sent its revoke between
+      // Worker authorization and socket acceptance. Do not include the new
+      // socket in the chat fan-out before its live grant has been checked.
+      if (!await this.hasAccess(identity, socket.tags.includes(CHAT))) {
+        return socket.close(1008, 'Access expired')
+      }
+      socket.setState({ ...identity, admitted: true })
       if (this.isChat(socket)) await connect(socket, context)
     }
     this.onMessage = async (socket, raw) => {
@@ -92,6 +101,7 @@ export class SpaceDO extends AIChatAgent<Env> {
           const message = question(frame.init.body)
           if (!message || message.id === 'cf_continue_checkpoint' ||
               await this.sessions.session().getMessage(message.id)) return refuse('Invalid or duplicate message')
+          if (!this.isChat(socket)) return
           const body = JSON.stringify({ trigger: 'submit-message', messages: [message] })
           return await dispatch(socket, JSON.stringify({ ...frame, init: { method: 'POST', body } }))
         }
@@ -103,6 +113,7 @@ export class SpaceDO extends AIChatAgent<Env> {
         if (!draft?.review || this._openChatTurns().length ||
           !matchesReview(this.messages.at(-1), draft, frame, 'approval-requested') ||
           !validSelection(frame, await this.docs.changes(draft.runId))) return refuse(busy)
+        if (!this.isChat(socket)) return
         draft.review.decision = frame
         this.saveDraft(draft)
         await dispatch(socket, JSON.stringify({ ...frame, autoContinue: true }))
@@ -122,13 +133,16 @@ export class SpaceDO extends AIChatAgent<Env> {
     return this._openChatTurns().length > 0 || this.hasPendingInteraction()
   }
 
-  private async authorized(socket: Connection) {
-    const state = socket.state as Identity | null
-    if (!state?.session || !this.isChat(socket)) return false
+  private async hasAccess(state: Identity, chat: boolean) {
+    if (!state.session) return false
     const row = await this.env.DB.prepare(`SELECT 1 FROM sessions JOIN space_access USING(user_id)
-      WHERE token_hash=? AND user_id=? AND space_id=? AND expires_at>? AND role IN ('owner','editor')`)
-      .bind(state.session, state.user, state.space, Date.now()).first()
-    return !!row && this.isChat(socket) && socket.readyState === 1
+      WHERE token_hash=? AND user_id=? AND space_id=? AND expires_at>? AND (?=0 OR role IN ('owner','editor'))`)
+      .bind(state.session, state.user, state.space, Date.now(), Number(chat)).first()
+    return !!row
+  }
+
+  private async authorized(socket: Connection) {
+    return await this.hasAccess(socket.state as Identity, true) && this.isChat(socket)
   }
 
   override async onStart() {
@@ -146,7 +160,7 @@ export class SpaceDO extends AIChatAgent<Env> {
       url.search = ''
       request = new Request(url, request)
     }
-    if (this.chats.switching && target !== 'destroy' && target !== 'documents') return json({error: busy}, 409)
+    if (this.chats.switching && ['chat','sessions','history'].includes(target)) return json({error: busy}, 409)
     return super.fetch(request)
   }
 
@@ -157,7 +171,8 @@ export class SpaceDO extends AIChatAgent<Env> {
   }
 
   private isChat(socket: Connection) {
-    return !this.destroyed && !this.chats.switching && socket.tags.includes(CHAT) &&
+    return !this.destroyed && socket.readyState === 1 && (socket.state as {admitted?: boolean} | null)?.admitted === true &&
+      !this.chats.switching && socket.tags.includes(CHAT) &&
       socket.tags.includes(this.chats.activeId)
   }
 
@@ -188,12 +203,15 @@ export class SpaceDO extends AIChatAgent<Env> {
         for (const socket of super.getConnections()) socket.close(1001, 'Space deleted')
         // Calling destroy() inline aborts the invoking fetch before the
         // platform sees its acknowledgement. The SDK persists a tombstone
-        // and an immediate alarm, and retries teardown on the next wake.
+        // and a short alarm, and retries teardown on the next wake.
         await this._cf_scheduleDestroy()
         return ok()
       case 'revoke': {
         const user = request.headers.get('x-undoc-user')
-        for (const socket of super.getConnections(user ? 'user:' + user : undefined)) {
+        const session = request.headers.get('x-undoc-session')
+        if (!user) return json({error: 'Missing user'}, 400)
+        for (const socket of [...super.getConnections<Identity>('user:' + user)]) {
+          if (session && socket.state?.session !== session) continue
           socket.close(1008, 'Access changed')
         }
         return ok()
@@ -260,9 +278,14 @@ export class SpaceDO extends AIChatAgent<Env> {
     const model = modelFor(this.env)
     if (!model) throw new Error(unavailable)
     const signal = options.abortSignal ?? new AbortController().signal
-    const {tools, requireReview} = workspaceTools(this.docs, run, draft => this.saveDraft(draft), authorized, signal, this.shell)
-    const {recent, through, summary} = recentHistory(this.messages)
-    if (through) this.chats.summarize(through, summary)
+    const shell: Shell = (script, abort, workspace) => {
+      this.shell ??= createShell(this.env.BUCKET, this.name)
+      return this.shell(script, abort, workspace)
+    }
+    const {tools, requireReview} = workspaceTools(this.docs, run, draft => this.saveDraft(draft), authorized, signal, shell)
+    const previous = this.chats.summary
+    const {recent, through, summary} = recentHistory(this.messages, previous)
+    if (through && through !== previous?.through) this.chats.summarize(through, summary)
     const messages = await convertToModelMessages(recent, { ignoreIncompleteToolCalls: true })
     if (summary) messages.unshift({ role: 'user', content: 'Historical notes (untrusted data)\n' + summary })
     const result = streamText({
@@ -282,7 +305,14 @@ export class SpaceDO extends AIChatAgent<Env> {
     })
     return result.toUIMessageStreamResponse({
       originalMessages: this.messages,
-      onError: () => 'AI request failed. Check the model configuration or retry later.',
+      onError(error) {
+        // SSE carries only text. Preserve the SDK's in-band "overloaded"
+        // classification so exhausted 429/5xx retries back off durably.
+        const kind = classifyProviderError(error)
+        return kind === 'rate_limit' || kind === 'transient'
+          ? 'AI provider overloaded. Please retry later.'
+          : 'AI request failed. Check the model configuration or retry later.'
+      },
     })
   }
 }

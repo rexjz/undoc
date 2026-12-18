@@ -22,7 +22,7 @@ function outline(message: UIMessage) {
 
 // Drop complete old turns only. A tool call and its result must always
 // reach convertToModelMessages together, particularly across approvals.
-export function recentHistory(messages: UIMessage[]) {
+export function recentHistory(messages: UIMessage[], previous?: {through: string, summary: string}) {
   let start = 0
   let size = 0
   let turns = 0
@@ -33,10 +33,13 @@ export function recentHistory(messages: UIMessage[]) {
     if (++turns >= 6 || size >= 48000) break
   }
   const older = messages.slice(Math.max(0, start - 24), start)
+  const anchor = previous ? older.findIndex(message => message.id === previous.through) : -1
+  const notes = older.slice(anchor + 1).map(outline)
+  if (previous && anchor >= 0) notes.unshift(previous.summary)
   return {
     recent: messages.slice(start),
     through: older.at(-1)?.id,
-    summary: older.map(outline).join('\n').slice(-4000),
+    summary: notes.join('\n').slice(-4000),
   }
 }
 

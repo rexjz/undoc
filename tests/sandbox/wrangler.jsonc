@@ -1,0 +1,10 @@
+{
+  "name": "undoc-sandbox-test",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "r2_buckets": [{"binding":"BUCKET", "bucket_name":"undoc-assets"}],
+  "durable_objects": {"bindings":[{"name":"TEST", "class_name":"SandboxTest"}]},
+  "migrations": [{"tag":"v1", "new_sqlite_classes":["SandboxTest"]}]
+}

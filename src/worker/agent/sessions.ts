@@ -74,6 +74,13 @@ export class Conversations {
     await archive.clearMessages()
   }
 
+  get summary() {
+    return this.storage.sql.exec<{through: string, summary: string}>(
+      'SELECT through_message_id AS through, summary_text AS summary FROM context_summaries WHERE session_id=?',
+      this.activeId,
+    ).toArray()[0]
+  }
+
   summarize(through: string, summary: string) {
     this.storage.sql.exec('INSERT OR REPLACE INTO context_summaries VALUES (?, ?, ?, ?)',
       this.activeId, through, summary, Math.ceil(summary.length / 3))
