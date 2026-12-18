@@ -5,13 +5,15 @@ import { DocumentError } from '../documents/validation.ts'
 import { excerpt } from './context.ts'
 import type { Draft } from './protocol.ts'
 
-type Store = Pick<DocumentStore, 'list' | 'read' | 'search' | 'stage' | 'changes' | 'freeze' | 'commit' | 'reject'>
+type Store = Pick<DocumentStore, 'list' | 'read' | 'search' | 'stage' | 'stageBatch' | 'changes' | 'freeze' | 'commit' | 'reject'>
+type Batch = Parameters<Store['stageBatch']>[1]
 
 // The VM receives only run-bound overlay operations.
 export type Shell = (script: string, signal: AbortSignal, workspace: {
   list(): ReturnType<Store['list']>
   read(path: string): ReturnType<Store['read']>
   stage(path: string, content: string | null): Promise<void>
+  stageBatch(edits: Batch): void
 }) => Promise<{stdout: string, stderr: string, exitCode: number}>
 
 const path = z.string().min(1).max(1024)
@@ -20,13 +22,20 @@ const commitInput = z.object({ runId: z.string().max(256), summary: z.string().t
 export function workspaceTools(docs: Store, draft: Draft, save: (draft: Draft) => void,
   authorized: boolean, signal: AbortSignal, shell?: Shell) {
   const { runId } = draft
+  const assertWritable = () => {
+    signal.throwIfAborted()
+    if (draft.review) throw new Error('Review has already started')
+  }
   const workspace = {
     list: () => docs.list(runId),
     read: (path: string) => docs.read(path, runId),
     stage: async (path: string, content: string | null) => {
-      signal.throwIfAborted()
-      if (draft.review) throw new Error('Review has already started')
+      assertWritable()
       await docs.stage(runId, path, content)
+    },
+    stageBatch: (edits: Batch) => {
+      assertWritable()
+      docs.stageBatch(runId, edits)
     },
   }
   const stage = async (path: string, content: string | null) => {

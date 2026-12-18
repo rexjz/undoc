@@ -8,14 +8,15 @@ async function run(name) {
   const origin = 'http://127.0.0.1:' + Number(process.env.TEST_PORT || 19924)
   const response = await fetch(origin + '/' + name, { signal: AbortSignal.timeout(26000), redirect: 'error' })
   assert.equal(response.status, 200, name)
-  const { result, elapsed, changes, official, assets } = await response.json()
+  const { result, elapsed, changes, official, assets, events, batches } = await response.json()
   assert.equal(official, 'official\n')
   const drafts = Object.fromEntries(changes.map(c => [c.path, c.after]))
-  return { result, elapsed, drafts, assets }
+  return { result, elapsed, drafts, assets, events, batches }
 }
 
 test('real 9p edit, mkdir, move, delete, existing draft and official file isolation', async () => {
-  const { result, drafts } = await run('edit')
+  const { result, drafts, events } = await run('edit')
+  assert.equal(events, 1)
   assert.deepEqual(result, { exitCode: 0, stdout: 'draft\nrevised\n', stderr: '' })
   assert.deepEqual(drafts, {
     'note.md': 'revised\n', 'delete.md': null, 'old.md': null,
@@ -38,8 +39,9 @@ test('guest networking, read-only verified tools, bash and sh fallback', async (
 })
 
 test('Typst produces an attachment and a staged link, leaving SQLite free of PDF data', async () => {
-  const { result, assets, drafts } = await run('pdf')
+  const { result, assets, drafts, events } = await run('pdf')
   assert.equal(result.exitCode, 0, result.stderr)
+  assert.equal(events, 1)
   assert.equal(assets.length, 1)
   const [pdf] = assets
   assert.match(pdf.url, /^\/api\/spaces\/[a-f0-9-]+\/assets\/[a-f0-9-]+$/)
@@ -50,6 +52,15 @@ test('Typst produces an attachment and a staged link, leaving SQLite free of PDF
   assert.equal(result.stdout.trim(), pdf.url)
   assert.equal(drafts['文档.pdf.md'], '[文档.pdf](' + pdf.url + ')\n')
   assert.equal(drafts['文档.pdf'], undefined)
+})
+
+test('conflict after Typst compilation preserves prior drafts without notification or orphan PDF', async () => {
+  const { result, assets, drafts, events, batches } = await run('pdfConflict')
+  assert.equal(result.exitCode, 126)
+  assert.deepEqual(batches, [['note.md', 'report.typ', 'report.pdf.md', 'taken.md']])
+  assert.equal(events, 0)
+  assert.deepEqual(drafts, { 'note.md': 'draft\n' })
+  assert.deepEqual(assets, [])
 })
 
 test('invocations serialize and a background guest cannot keep the shell alive', async () => {

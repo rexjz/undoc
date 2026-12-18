@@ -264,43 +264,61 @@ export class DocumentStore {
   }
 
   async stage(runId: string, path: string, content: string | null): Promise<void> {
+    this.stageBatch(runId, new Map([[path, content]]))
+  }
+
+  /** Apply a command's entire overlay delta, including index maintenance, before
+   * notifying observers. No approval, cancellation or other write can interleave. */
+  stageBatch(runId: string, edits: ReadonlyMap<string, string | null>): void {
     validRun(runId)
-    validPath(path)
-    if (content !== null) validContent(content)
+    check(edits.size <= maxChanges, 'Too many workspace changes', 413)
+    if (!edits.size) return
     this.mutate(() => {
       const run = this.run(runId)
       check(run.state === 'open', 'Run already frozen or closed', 409)
-      const existing = this.sql.exec<{ id: number; runId: string }>(
-        'SELECT id,run_id AS runId FROM staging_files WHERE path=?', path,
-      ).toArray()[0]
-      check(!existing || existing.runId === runId, 'Path reserved by another draft', 409)
-      const base = this.assertUnchanged(path, run.startSeq)
-      check(base?.type !== 'dir', 'Cannot stage a directory as a file', 409)
-      const before = base ? this.sql.exec<{ content: string }>(
-        'SELECT content FROM blobs WHERE sha256=?', base.sha256,
-      ).one().content : null
-      if (existing) this.dropDraft(existing.id)
-      if (before === content) return // Also cancels a staged create followed by delete.
-      if (content !== null) {
-        check(!this.hasChildren(path, runId), 'Draft path is a directory', 409)
-        for (const parent of parents(path)) {
-          check(this.current(parent)?.type !== 'file' &&
-            !this.sql.exec('SELECT 1 FROM staging_files WHERE path=? AND run_id=?', parent, runId).toArray().length,
-          'A parent path is a file', 409)
-        }
+
+      // Remove superseded drafts first so quota and tree checks apply to the
+      // final set, even when a rename lists its destination before its source.
+      for (const [path, content] of edits) {
+        validPath(path)
+        if (content !== null) validContent(content)
+        const existing = this.sql.exec<{ id: number; runId: string }>(
+          'SELECT id,run_id AS runId FROM staging_files WHERE path=?', path,
+        ).toArray()[0]
+        check(!existing || existing.runId === runId, 'Path reserved by another draft', 409)
+        if (existing) this.dropDraft(existing.id)
       }
 
-      const bytes = encoder.encode(before ?? '').length + encoder.encode(content ?? '').length
-      const { size, total } = this.sql.exec<{ size: number; total: number }>(
+      let { size, total } = this.sql.exec<{ size: number; total: number }>(
         'SELECT count(*) AS size,coalesce(sum(diff_bytes),0) AS total FROM staging_files',
       ).one()
-      check(size < maxChanges && total + bytes <= maxDiffBytes, 'Pending review is too large', 413)
-      const { id } = this.sql.exec<{ id: number }>(
-        `INSERT INTO staging_files(run_id,path,base_version,content,diff_bytes,mtime_ms)
-         VALUES(?,?,?,?,?,?) RETURNING id`,
-        runId, path, base?.version ?? 0, content, bytes, Date.now(),
-      ).one()
-      if (content !== null) this.index(-id, path, content)
+      const mtime = Date.now()
+      for (const [path, content] of edits) {
+        const base = this.assertUnchanged(path, run.startSeq)
+        check(base?.type !== 'dir', 'Cannot stage a directory as a file', 409)
+        const before = base ? this.sql.exec<{ content: string }>(
+          'SELECT content FROM blobs WHERE sha256=?', base.sha256,
+        ).one().content : null
+        if (before === content) continue // Includes cancelling a staged create.
+        if (content !== null) {
+          check(!this.hasChildren(path, runId), 'Draft path is a directory', 409)
+          for (const parent of parents(path)) {
+            check(this.current(parent)?.type !== 'file' &&
+              !this.sql.exec('SELECT 1 FROM staging_files WHERE path=? AND run_id=?', parent, runId).toArray().length,
+            'A parent path is a file', 409)
+          }
+        }
+        const bytes = encoder.encode(before ?? '').length + encoder.encode(content ?? '').length
+        size++
+        total += bytes
+        check(size <= maxChanges && total <= maxDiffBytes, 'Pending review is too large', 413)
+        const { id } = this.sql.exec<{ id: number }>(
+          `INSERT INTO staging_files(run_id,path,base_version,content,diff_bytes,mtime_ms)
+           VALUES(?,?,?,?,?,?) RETURNING id`,
+          runId, path, base?.version ?? 0, content, bytes, mtime,
+        ).one()
+        if (content !== null) this.index(-id, path, content)
+      }
     })
   }
 

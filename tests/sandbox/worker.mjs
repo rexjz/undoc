@@ -21,6 +21,7 @@ const scripts = {
   concurrent: 'cat note.md; echo second > note.md',
   queued: 'echo should-not-run > bad',
   conflict: 'echo changed > note.md; echo conflict > taken.md',
+  pdfConflict: 'set -e; echo changed > note.md; echo "= Rollback" > report.typ; typst compile report.typ report.pdf; echo conflict > taken.md',
 }
 
 export class SandboxTest extends DurableObject {
@@ -29,20 +30,27 @@ export class SandboxTest extends DurableObject {
     const bucket = this.env.BUCKET
     const space = crypto.randomUUID()
     const shell = createShell(name === 'fallback' ? { get: async () => null } : bucket, space)
-    const docs = new DocumentStore(this.ctx.storage, () => {})
+    let events = 0
+    const docs = new DocumentStore(this.ctx.storage, () => { events++ })
+    const batches = []
     const run = crypto.randomUUID()
     const controller = new AbortController()
     const workspace = {
       list: () => docs.list(run),
       read: path => docs.read(path, run),
       stage: (path, content) => docs.stage(run, path, content),
+      stageBatch: edits => {
+        batches.push([...edits.keys()])
+        docs.stageBatch(run, edits)
+      },
     }
     let timer
     const keys = []
     try {
       for (const path of ['note.md', 'old.md', 'delete.md']) await docs.save(path, 'official\n', 0)
       await docs.stage(run, 'note.md', 'draft\n')
-      if (name === 'conflict') await docs.stage('other', 'taken.md', 'reserved')
+      if (name === 'conflict' || name === 'pdfConflict') await docs.stage('other', 'taken.md', 'reserved')
+      events = 0
       const started = Date.now()
       if (name === 'abort') timer = setTimeout(() => controller.abort(), 450)
       const call = script => shell(script, controller.signal, workspace)
@@ -72,7 +80,7 @@ export class SandboxTest extends DurableObject {
         assets.push({ url: '/api/' + asset.key, name: decodeURIComponent(object.customMetadata.filename),
           type: object.httpMetadata.contentType, magic: new TextDecoder().decode(bytes.subarray(0, 5)), size: bytes.length })
       }
-      return Response.json({ result, elapsed, changes, official, assets })
+      return Response.json({ result, elapsed, changes, official, assets, events, batches })
     } finally {
       clearTimeout(timer)
       if (keys.length) await bucket.delete(keys)

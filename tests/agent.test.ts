@@ -72,6 +72,7 @@ test('tool policy freezes once, blocks later writes, enforces server decision an
   const docs = {
     list: async () => [], read: async () => null, search: async () => [],
     stage: async () => { assert.fail('draft must stay immutable') },
+    stageBatch: () => { assert.fail('draft must stay immutable') },
     changes: async () => calls.length < 2 ? [{...input, path:'a.md', baseVersion:0, before:null, after:'abc'}] : [],
     freeze: async (run: string) => { calls.push(run) },
     reject: async () => { assert.fail('already closed') },
@@ -82,12 +83,17 @@ test('tool policy freezes once, blocks later writes, enforces server decision an
   }
   const signal = new AbortController().signal
   const record: Draft = {...draft}
-  const { tools, requireReview } = workspaceTools(docs, record, () => {}, false, signal)
+  const { tools, requireReview } = workspaceTools(docs, record, () => {}, false, signal,
+    async (_, __, workspace) => {
+      workspace.stageBatch(new Map([['a.md', 'change']]))
+      return { exitCode: 0, stdout: '', stderr: '' }
+    })
   const options = {toolCallId: 'call', messages: [], abortSignal: signal, context: {}}
   assert.notEqual(await requireReview({...input, runId:'other'}, options), 'user-approval')
   assert.equal(await requireReview(input, options), 'user-approval')
   assert.notEqual(await requireReview(input, {...options, toolCallId:'replay'}), 'user-approval')
   await assert.rejects(Promise.resolve(tools.write_file.execute!({path:'a.md',content:'change'}, options)), /review/i)
+  await assert.rejects(Promise.resolve(tools.run_bash!.execute!({ script: 'test' }, options)), /review/i)
   await tools.commit_staging.execute!(input, options)
   assert.deepEqual(calls, ['draft'])
   record.review!.decision = {...decision, paths:['a.md']}

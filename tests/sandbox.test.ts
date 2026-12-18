@@ -18,9 +18,12 @@ async function fixture() {
       return files.has(path)
         ? { path, content: files.get(path)!, type: 'file', version: 1, mtimeMs: 1 } : null
     },
-    stage: async (path, content) => {
-      if (content === null) files.delete(path)
-      else files.set(path, content)
+    stage: async () => assert.fail('guest changes must always be staged together'),
+    stageBatch(edits) {
+      for (const [path, content] of edits) {
+        if (content === null) files.delete(path)
+        else files.set(path, content)
+      }
     },
   }
   const objects = new Map<string, { bytes: Uint8Array; options: R2PutOptions }>()
@@ -36,7 +39,7 @@ async function fixture() {
   const controller = new AbortController()
   const fs = await WorkspaceFs.load(workspace, controller.signal)
   const flush = () => publish(fs, workspace, bucket, 'space', controller.signal)
-  return { fs, workspace, reads, files, objects, flush, controller }
+  return { fs, workspace, reads, files, objects, flush, controller, bucket }
 }
 
 test('9p reads only accessed file bodies, coalesces UTF-8 writes and preserves inode identity', async () => {
@@ -119,20 +122,58 @@ test('PDF publication never overwrites existing Markdown, and escapes Markdown l
   assert.ok([...files.values()].includes('[x\\](bad).pdf](' + url + ')\n'))
 })
 
-test('a later reservation conflict restores earlier drafts and cleans up PDF uploads', async () => {
-  const { fs, files, flush, objects, workspace } = await fixture()
+test('a failed batch includes all edits and cleans up every PDF upload', async () => {
+  const { fs, files, flush, objects, workspace, bucket } = await fixture()
   await (await fs.open('/a', append)).write!(0, utf8.encode(' changed'))
+  fs.remove('/b', false)
   await fs.create('/report.pdf', 0o600).write!(0, utf8.encode('%PDF-1.7\n%%EOF'))
+  await fs.create('/extra.pdf', 0o600).write!(0, utf8.encode('%PDF-1.7\n%%EOF'))
   fs.create('/reserved', 0o600)
-  const stage = workspace.stage
-  workspace.stage = async (path, body) => {
-    if (path === 'reserved') throw new Error('reserved')
-    return stage(path, body)
+  let batches = 0
+  let deletions = 0
+  const remove = bucket.delete.bind(bucket)
+  bucket.delete = async keys => {
+    if (++deletions === 1) throw new Error('Temporary R2 failure')
+    return remove(keys)
+  }
+  workspace.stageBatch = edits => {
+    batches++
+    assert.equal(objects.size, 2)
+    assert.equal(edits.size, 5)
+    assert.equal(edits.get('a'), 'initial draft changed')
+    assert.equal(edits.get('b'), null)
+    assert.equal(edits.get('reserved'), '')
+    assert.match(edits.get('report.pdf.md')!, /\/assets\//)
+    assert.match(edits.get('extra.pdf.md')!, /\/assets\//)
+    throw new Error('reserved')
   }
   await assert.rejects(flush(), /reserved/)
+  assert.equal(batches, 1)
+  assert.equal(deletions, 2)
   assert.equal(files.get('a'), 'initial draft')
   assert.ok(!files.has('report.pdf.md'))
   assert.equal(objects.size, 0)
+})
+
+test('an interrupted PDF upload never stages and cleans up even an ambiguous PUT', async () => {
+  for (const event of ['abort', 'error']) {
+    const { fs, workspace, bucket, flush, objects, controller } = await fixture()
+    for (const name of ['a.pdf', 'b.pdf']) {
+      await fs.create('/' + name, 0o600).write!(0, utf8.encode('%PDF-1.7\n%%EOF'))
+    }
+    workspace.stageBatch = () => assert.fail('upload was interrupted')
+    const put = bucket.put.bind(bucket)
+    bucket.put = (async (...args: Parameters<R2Bucket['put']>) => {
+      const object = await put(...args)
+      if (objects.size === 2) {
+        if (event === 'error') throw new Error('PUT failed')
+        controller.abort()
+      }
+      return object
+    }) as R2Bucket['put']
+    await assert.rejects(flush(), event === 'abort' ? { name: 'AbortError' } : /PUT failed/)
+    assert.equal(objects.size, 0)
+  }
 })
 
 test('an aborted workspace stops accepting guest changes', async () => {

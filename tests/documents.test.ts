@@ -8,6 +8,7 @@ import { schema } from '../src/worker/documents/schema.ts'
 // and transaction interfaces, with the same connection reused on simulated wake.
 function fixture(t: TestContext) {
   const db = new DatabaseSync(':memory:')
+  let transactions = 0
   t.after(() => db.close())
   const storage = {
     sql: {
@@ -24,6 +25,7 @@ function fixture(t: TestContext) {
       },
     },
     transactionSync<T>(fn: () => T) {
+      transactions++
       db.exec('BEGIN')
       try {
         const result = fn()
@@ -47,7 +49,7 @@ function fixture(t: TestContext) {
         'x-undoc-role': role, 'x-undoc-user': 'user', 'x-undoc-space': space,
       },
     }))
-  return { store, db, wake, request, events: () => events }
+  return { store, db, wake, request, events: () => events, transactions: () => transactions }
 }
 
 const conflict = { status: 409 }
@@ -349,11 +351,66 @@ test('invalid and oversized inputs fail before writing and expose safe JSON erro
   assert.deepEqual(await store.list(), [])
 })
 
+test('stageBatch synchronously applies edits and tombstones in one transaction and notification', async t => {
+  const { store, events, transactions, db } = fixture(t)
+  await store.save('remove', 'original', 0)
+  await store.stage('run', 'old', 'earlier draft')
+  const count = transactions()
+  const notified = events()
+  store.stageBatch('run', new Map([
+    ['folder/new', 'earlier draft'], ['old', null], ['remove', null], ['text', 'new text'],
+  ]))
+  assert.equal(transactions(), count + 1)
+  assert.equal(events(), notified + 1)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM staging_files').get()?.n, 3)
+  assert.deepEqual((await store.changes()).map(c => [c.path, c.after]), [
+    ['folder/new', 'earlier draft'], ['remove', null], ['text', 'new text'],
+  ])
+  assert.equal((await store.search('earlier', 'run'))[0].path, 'folder/new')
+  assert.equal((await store.read('remove'))?.content, 'original')
+  assert.equal(await store.read('remove', 'run'), null)
+  assert.equal((await store.history()).length, 1)
+  await store.freeze('run')
+  assert.throws(() => store.stageBatch('run', new Map([['text', 'swapped']])), conflict)
+  assert.equal((await store.read('text', 'run'))?.content, 'new text')
+  assert.equal(events(), notified + 1)
+})
+
+test('failed batches restore prior draft rows and FTS data without observers seeing partial state', async t => {
+  const { store, events, transactions, db } = fixture(t)
+  await store.save('stale', 'base', 0)
+  await store.stage('run', 'a', 'earlier')
+  await store.stage('other', 'reserved', 'private')
+  await store.save('stale', 'human', 1)
+  const original = db.prepare('SELECT * FROM staging_files ORDER BY path').all()
+  const notified = events()
+  for (const [last, status] of [['stale', 409], ['reserved', 409], ['../bad', 400], ['x/file', 409]] as const) {
+    const count = transactions()
+    assert.throws(() => store.stageBatch('run', new Map([
+      ['a', 'changed'], ['x', 'new'], [last, 'bad'],
+    ])), { status })
+    assert.equal(transactions(), count + 1)
+    assert.equal(events(), notified)
+    assert.deepEqual(db.prepare('SELECT * FROM staging_files ORDER BY path').all(), original)
+    assert.equal((await store.search('earlier', 'run'))[0].path, 'a')
+    assert.deepEqual(await store.search('changed', 'run'), [])
+    assert.deepEqual(await store.search('new', 'run'), [])
+  }
+})
+
 test('review size limit is transactional and cleanup releases capacity', async t => {
   const { store } = fixture(t)
   const full = 'a'.repeat(512 * 1024)
   for (const path of ['a', 'b', 'c', 'd']) await store.stage('r', path, full)
   await assert.rejects(store.stage('q', 'e', 'x'), { status: 413 })
+  // A move at capacity is valid regardless of the order of its two entries.
+  store.stageBatch('r', new Map([['moved', full], ['a', null]]))
+  assert.equal(await store.read('a', 'r'), null)
+  assert.throws(() => store.stageBatch('r', new Map([
+    ['moved', 'replacement'], ['large', full],
+  ])), { status: 413 })
+  assert.equal((await store.read('moved', 'r'))?.content.length, full.length)
+  assert.equal(await store.read('large', 'r'), null)
   assert.equal((await store.changes('r')).length, 4)
   await store.reject('r')
   await store.stage('q', 'e', 'x')

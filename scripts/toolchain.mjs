@@ -31,7 +31,11 @@ for (const [name, source, sha, member] of sources) {
 
 const block = 512 * 1024
 const files = {}
-for (const name of readdirSync(dest).sort()) {
+const expected = ['bash', 'jq', 'micropython', 'qjs', 'rg', 'sqlite3', 'tcc', 'typst']
+if (readdirSync(dest).sort().join(',') !== expected.join(',')) {
+  throw Error('Incomplete or unexpected binary set. Run bash scripts/build-tools.sh first.')
+}
+for (const name of expected) {
   if (!/^[a-z0-9_-]+$/.test(name)) throw Error('Invalid binary name')
   const path = resolve(dest, name)
   const data = readFileSync(path)
