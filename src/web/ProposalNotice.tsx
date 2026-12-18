@@ -1,0 +1,26 @@
+import { lazy, Suspense, useState } from 'react'
+import { docs, request } from './api'
+import { Loading } from './ui'
+
+const Review = lazy(() => import('./Review'))
+
+export function ProposalNotice({ id, proposals, refresh }: {
+  id: string; proposals: { runId: string; path: string }[]; refresh: () => Promise<void>
+}) {
+  const [review, show] = useState('')
+  const active = proposals.find(item => item.runId === review)
+  return <div className="notice">
+    <label>外部草稿 ({proposals.length}) <select value="" onChange={event => show(event.target.value)}>
+      <option disabled value="">选择文件审阅</option>
+      {proposals.map(({ runId, path }) => <option key={runId} value={runId}>{path}</option>)}
+    </select></label>
+    {active && <Suspense fallback={<Loading />}>
+      <Review key={active.runId} id={id} runId={active.runId} summary={'MCP · ' + active.path} connected
+        close={() => show('')} decide={async approved => {
+          await request(docs(id) + 'proposal', 'POST', { runId: active.runId, approved })
+          show('')
+          await refresh()
+        }} />
+    </Suspense>}
+  </div>
+}

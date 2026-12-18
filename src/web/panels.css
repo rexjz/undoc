@@ -1,0 +1,101 @@
+.assistant { width: clamp(318px, 29vw, 480px); flex: none; border-left: 1px solid var(--line) }
+.assistant .topbar { gap: 7px; padding: 0 14px 0 19px }
+.assistant .topbar img { width: 27px; height: 27px }
+.assistant .topbar h2 { margin-left: 4px; font-size: 18px; letter-spacing: -.02em }
+.messages { flex: 1; min-height: 0; overflow: auto; padding: 20px; overscroll-behavior: contain }
+.messages .loading { justify-content: flex-start; padding: 14px 0 }
+.suggestions { margin: 0 auto; min-height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 15px 5px 8vh; max-width: 390px }
+.suggestions img { width: clamp(82px, 14vh, 158px); margin-bottom: 3vh }
+.suggestions h2 { font-size: clamp(22px, 1.8vw, 28px); letter-spacing: .01em }
+.suggestions p { color: var(--muted); margin: 10px 2px 28px; font-size: 15px; line-height: 1.8 }
+.suggestions button { width: 100%; padding: 11px 13px; margin-bottom: 11px; border: 1px solid #dbe2f1; font-size: 14px; gap: 12px; text-align: left; justify-content: flex-start }
+.suggestions button:hover { background: #f7faff; border-color: #c4d5fe; color: var(--accent) }
+.question { background: #eaf1ff; color: #172746; padding: 10px 14px; border-radius: 16px 16px 4px 16px; max-width: 89%; width: fit-content; margin: 0 0 18px auto; white-space: pre-wrap; overflow-wrap: anywhere }
+.response { margin: 0 0 22px }
+.response .prose h1, .response .prose h2 { font-size: 1.17em }
+.tool { margin: 9px 0; font-size: 13px; color: var(--muted) }
+.tool summary { display: flex; align-items: center; cursor: pointer; gap: 7px }
+.tool summary::after { content: '›'; font-size: 18px }
+.tool[open] summary::after { transform: rotate(90deg) }
+.tool pre { max-height: 218px; white-space: pre-wrap; overflow-wrap: anywhere }
+.approval { background: #f6f9ff; border: 1px solid #dbe6ff; border-radius: 12px; padding: 15px; overflow-wrap: anywhere }
+.approval p { margin: 8px 0 16px }
+.composer { margin: 10px 15px max(18px,env(safe-area-inset-bottom)); padding: 10px; display: flex; flex-direction: row; align-items: flex-end; gap: 6px; border: 1px solid #cbd5e9; border-radius: 15px; box-shadow: 0 3px 8px #192d5d0b }
+.composer textarea { flex: 1; resize: none; field-sizing: content; outline: none; min-height: 38px; max-height: 160px; line-height: 24px; padding: 7px 4px 7px 8px }
+.composer .icon { width: 38px; height: 38px }
+.composer .primary { min-height: 38px; border-radius: 11px; padding: 0 }
+.composer .primary svg { width: 22px; height: 22px }
+.composer .primary:disabled { opacity: .63 }
+
+/* Dialogs and approvals */
+dialog { border: 0; padding: 0; width: min(490px, 92vw); max-width: none; border-radius: 17px; max-height: 88dvh; color: inherit; box-shadow: 0 18px 88px #17264338 }
+dialog::backdrop, .scrim { background: #1423424a; backdrop-filter: blur(2px) }
+dialog > section { padding: 23px 26px 26px; overflow-wrap: anywhere }
+dialog header { display: flex; align-items: center; gap: 14px; justify-content: space-between; margin-bottom: 20px }
+dialog h2 { font-size: 20px; line-height: 1.4 }
+dialog .error { margin: 10px 0 }
+dialog .actions { justify-content: flex-end; margin-top: 22px; flex-wrap: wrap }
+dialog .muted { margin: 8px 0 }
+dialog .rows { max-height: 55dvh; overflow: auto; overscroll-behavior: contain; margin: 10px -8px 0 }
+.row { display: flex; justify-content: flex-start; align-items: center; text-align: left; width: 100%; gap: 13px; padding: 12px 8px; overflow-wrap: anywhere }
+.row + .row { border-top: 1px solid var(--line) }
+.row .secondary { font-size: 13px; min-height: 30px; padding: 4px 10px }
+.row small { display: block; font-size: 13px; color: var(--muted) }
+.invite { display: grid; grid-template-columns: 1fr auto auto; gap: 8px }
+.invite select { padding: 0 7px }
+.wide { width: min(940px, 95vw) }
+.review-files { overflow-y: auto; max-height: 16dvh; margin-bottom: 10px }
+.review-files > div { display: flex; gap: 6px; align-items: center; padding: 4px 6px; border-radius: 7px }
+.review-files button { flex: 1; padding: 4px 0; text-align: left; justify-content: flex-start; overflow-wrap: anywhere }
+.diff { max-height: 39dvh; overflow: auto; font: 14px/1.75 Consolas, monospace; white-space: pre-wrap; word-break: break-word; border: 1px solid var(--line); border-radius: var(--corner) }
+.diff span { display: block; padding: 0 10px }
+.diff .added { background: #e4f9ec; color: #175c38 }
+.diff .removed { background: #ffe7eb; color: #912d3c }
+
+@container doc (max-width: 600px) {
+  .saved, .modified { display: none }
+  .small-save { display: block }
+  .topbar { padding: 0 9px; gap: 6px }
+  .breadcrumb { gap: 4px; font-size: 14px }
+  footer { gap: 6px; padding: 0 15px; font-size: 12px }
+  .segments button { width: 48px }
+  .preview > :is(.prose, pre) { font-size: 16px }
+}
+@container doc (max-width: 420px) {
+  .breadcrumb > :not(strong) { display: none }
+  .breadcrumb strong { max-width: 100% }
+  .preview .prose h1 { font-size: 1.8em }
+  .formatbar { padding: 5px 8px; gap: 2px }
+}
+@media (max-width: 1000px) {
+  .mobile { display: inline-flex }
+  .sidebar, .assistant { position: absolute; inset: 0 auto 0 0; z-index: 5; width: min(87vw, 330px); box-shadow: 8px 0 22px #26355c10 }
+  .assistant { inset: 0 0 0 auto; width: min(100vw, 430px) }
+  .scrim { position: absolute; inset: 0; z-index: 4; border-radius: 0 }
+  .document { --gutter: clamp(18px, 4vw, 34px) }
+  .tree-item .icon { opacity: .75 }
+}
+@media (max-width: 760px) {
+  :root { --header: 54px }
+  .welcome { grid-template-columns: 1fr; align-content: center; padding: 104px 0 44px; background: linear-gradient(155deg, #eef4ff, white 39%) }
+  .welcome .brand { top: 30px; left: 7vw; font-size: 25px }
+  .welcome .brand img { width: 26px; height: 28px }
+  .welcome-art { background: transparent; position: absolute; top: 8px; right: 0; width: 160px; padding: 0 }
+  .welcome-art img { width: 100% }
+  .welcome-art h2, .welcome-art p { display: none }
+  .welcome-area { padding: 0 7vw }
+  .welcome-area h1 { font-size: 28px }
+  .welcome-area form { margin-top: 26px; gap: 18px }
+  input:not([type="checkbox"]), textarea { font-size: 16px }
+  dialog > section { padding: 17px }
+  .invite { grid-template-columns: 1fr 1fr }
+  .invite input { grid-column: 1 / -1 }
+  .formatbar .icon { width: 35px; height: 36px }
+  .assistant .topbar { padding: 0 10px }
+  .messages { padding: 14px }
+  footer { padding-bottom: env(safe-area-inset-bottom) }
+}
+@media (hover: none) { .tree-item .icon { opacity: .8 } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important }
+}
