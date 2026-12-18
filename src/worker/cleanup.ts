@@ -1,5 +1,6 @@
 import type { Env } from "./env.ts";
 import { HttpError, ok } from "./http.ts";
+import { closeExpired } from "./sockets.ts";
 
 export type SendToSpace = (id: string, request: Request) => Promise<Response>;
 
@@ -49,6 +50,7 @@ export async function sweep(env: Env, send: SendToSpace) {
     env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
     env.DB.prepare("DELETE FROM auth_attempts WHERE expires_at <= ?").bind(now),
   ]);
+  await closeExpired(env.DB, send);
   const jobs = await env.DB.prepare("SELECT * FROM space_cleanup ORDER BY attempted_at LIMIT 10").all<Job>();
   let failed = 0;
   for (const job of jobs.results) {

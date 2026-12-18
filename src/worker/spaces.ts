@@ -1,4 +1,6 @@
 import { normalizeEmail, type User } from "./auth.ts";
+import type { SendToSpace } from "./cleanup.ts";
+import { revokeSockets } from "./sockets.ts";
 import { HttpError, json, ok, readJson, requireMethod } from "./http.ts";
 
 export type Role = "owner" | "editor" | "viewer";
@@ -27,7 +29,7 @@ export async function spaces(request: Request, db: D1Database, user: User) {
   return json({ space: { id, name, role: "owner" } });
 }
 
-export async function members(request: Request, db: D1Database, space: string, user: User) {
+export async function members(request: Request, db: D1Database, space: string, user: User, send: SendToSpace) {
   requireMethod(request, "GET", "POST", "DELETE");
   if (request.method === "GET") {
     const { results } = await db.prepare(`SELECT email,role FROM space_access
@@ -38,17 +40,32 @@ export async function members(request: Request, db: D1Database, space: string, u
   const data = request.method === "POST" ? await readJson(request) : null;
   const email = normalizeEmail(data ? data.email : new URL(request.url).searchParams.get("email"));
   if (email === user.email) throw new HttpError(409, "Cannot change space ownership");
+  const member = await db.prepare("SELECT id FROM users WHERE email = ?").bind(email).first<{ id: string }>();
+  if (!member) throw new HttpError(404, "Registered user not found");
+  let mutation: D1PreparedStatement;
   if (data) {
     if (data.role !== "editor" && data.role !== "viewer") throw new HttpError(400, "Invalid role");
-    const granted = await db.prepare(`INSERT INTO space_members(space_id,user_id,role)
-      SELECT spaces.id,users.id,? FROM users,spaces
-      WHERE users.email = ? AND spaces.id = ? AND spaces.owner_id = ?
+    mutation = db.prepare(`INSERT INTO space_members(space_id,user_id,role)
+      SELECT id,?,? FROM spaces WHERE id = ? AND owner_id = ?
       ON CONFLICT(space_id,user_id) DO UPDATE SET role = excluded.role RETURNING user_id`)
-      .bind(data.role, email, space, user.id).first();
-    if (!granted) throw new HttpError(404, "Space or registered user not found");
+      .bind(member.id, data.role, space, user.id);
   } else {
-    await db.prepare(`DELETE FROM space_members WHERE space_id = ?
-      AND user_id = (SELECT id FROM users WHERE email = ?)`).bind(space, email).run();
+    mutation = db.prepare("DELETE FROM space_members WHERE space_id = ? AND user_id = ?")
+      .bind(space, member.id);
+  }
+  // Commit reductions and the queue of open sessions together. The sweep will
+  // retry closure even if the Worker is interrupted after the D1 commit.
+  const statements = [mutation];
+  if (data?.role !== "editor") {
+    statements.push(db.prepare(`UPDATE socket_sessions SET expires_at = 0
+      WHERE space_id = ? AND user_id = ? RETURNING space_id`).bind(space, member.id));
+  }
+  const [changed, sockets] = await db.batch(statements);
+  if (data && !changed.results.length) throw new HttpError(404, "Space not found");
+  if (sockets?.results.length) {
+    await revokeSockets(send, space, member.id);
+    await db.prepare("DELETE FROM socket_sessions WHERE space_id = ? AND user_id = ? AND expires_at = 0")
+      .bind(space, member.id).run();
   }
   return ok();
 }

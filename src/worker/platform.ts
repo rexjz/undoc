@@ -4,6 +4,7 @@ import { deleteSpace, type SendToSpace } from "./cleanup.ts";
 import { spaces, members, roleFor, type Role } from "./spaces.ts";
 import { download, upload } from "./assets.ts";
 import { HttpError, json, requireMethod } from "./http.ts";
+import { closeExpired, trackSocket } from "./sockets.ts";
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
@@ -40,8 +41,12 @@ async function route(request: Request, env: Env, send: SendToSpace, url: URL) {
   }
 
   const auth = /^\/api\/(login|register|logout)$/.exec(pathname);
-  if (auth) return authenticate(request, env.DB, auth[1], env.REGISTRATION_CODE);
   const session = sessionHash(request);
+  if (auth) {
+    const response = await authenticate(request, env.DB, auth[1], env.REGISTRATION_CODE);
+    if (session) await closeExpired(env.DB, send, session);
+    return response;
+  }
   const user = await currentUser(env.DB, session);
   if (pathname === "/api/me") {
     requireMethod(request, "GET");
@@ -65,11 +70,12 @@ async function route(request: Request, env: Env, send: SendToSpace, url: URL) {
   }
   if (chat || path.startsWith("/docs/")) {
     if (path === "/docs/ws" && !websocket) throw new HttpError(426, "WebSocket required");
+    if (websocket) await trackSocket(env.DB, id, session, role);
     return send(id, trustedRequest(request, id, user.id, role, session, !chat && websocket));
   }
   if (path === "/members") {
-    if (role !== "owner") throw new HttpError(403, "Owner access required");
-    return members(request, env.DB, id, user);
+    if (request.method !== "GET" && role !== "owner") throw new HttpError(403, "Owner access required");
+    return members(request, env.DB, id, user, send);
   }
   if (path === "/assets") return upload(request, env, id, user.id);
   if (path.startsWith("/assets/") && uuid.test(path.slice(8))) {
