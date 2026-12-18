@@ -83,7 +83,7 @@ export function validSelection(decision: Approval, changes: {path: string}[]) {
     decision.paths.every(path => paths.delete(path))
 }
 
-export type Route = 'chat' | 'documents' | 'sessions' | 'history' | 'destroy' | 'revoke'
+export type Route = 'chat' | 'documents' | 'sessions' | 'history' | 'destroy' | 'revoke' | 'propose' | 'decide'
 
 // Check the full path before the SDK can dispatch suffix-based get-messages,
 // subagents, or upgrades. In particular /docs/get-messages must never reach it.
@@ -99,6 +99,10 @@ export function route(request: Request): Route | undefined {
   if (!space || !request.headers.get('x-undoc-user') || !role ||
     !['owner', 'editor', 'viewer'].includes(role)) return
   const docs = '/api/spaces/' + space + '/docs/'
+  if (role === 'owner' && !upgrade && request.method === 'POST') {
+    if (path === '/internal/mcp/stage') return 'propose'
+    if (path === docs + 'proposal') return 'decide'
+  }
   if (path.startsWith(docs)) {
     if (upgrade) return path === docs + 'ws' && request.method === 'GET' ? 'documents' : undefined
     if (role === 'viewer' && (request.method !== 'GET' || path === docs + 'changes')) return

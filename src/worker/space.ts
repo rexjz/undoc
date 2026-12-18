@@ -10,6 +10,7 @@ import { Conversations } from './agent/sessions.ts'
 import { workspaceTools, type Shell } from './agent/tools.ts'
 import { createShell } from './sandbox/index.ts'
 import { DocumentStore } from './documents.ts'
+import { proposal } from './proposals.ts'
 import type { Env } from './env.ts'
 import { HttpError, json, ok, readJson } from './http.ts'
 
@@ -216,7 +217,18 @@ export class SpaceDO extends AIChatAgent<Env> {
         }
         return ok()
       }
-      case 'documents': return this.docs.handle(request)
+      case 'propose': return proposal(this.docs, request, true, () => this.notify('docs-changed'))
+      case 'decide': return proposal(this.docs, request, false, () => this.notify('docs-changed'))
+      case 'documents': {
+        if (request.method === 'GET' && request.headers.get('x-undoc-role') === 'owner' &&
+          new URL(request.url).pathname.endsWith('/docs/tree')) {
+          const proposals = this.ctx.storage.sql.exec<{runId: string, path: string}>(
+            "SELECT s.run_id AS runId, path FROM staging_files s JOIN document_runs r USING(run_id) WHERE r.state='frozen' AND s.run_id GLOB 'mcp-*' ORDER BY mtime_ms"
+          ).toArray()
+          if (proposals.length) return json({ files: await this.docs.list(), proposals })
+        }
+        return this.docs.handle(request)
+      }
       case 'sessions': return this.sessionRequest(request)
       default: return json({error: 'Not found'}, 404)
     }

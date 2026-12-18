@@ -3,6 +3,7 @@ import type { Env } from "./env.ts";
 import { handle } from "./platform.ts";
 import { sweep, type SendToSpace } from "./cleanup.ts";
 import { SpaceDO } from "./space.ts";
+import { mcp, backup } from "./extensions/index.ts";
 
 export { SpaceDO };
 
@@ -16,9 +17,13 @@ function dispatcher(env: Env): SendToSpace {
 
 export default {
   fetch(request, env) {
+    if (new URL(request.url).pathname === "/api/mcp") {
+      return mcp(request, env, dispatcher(env));
+    }
     return handle(request, env, dispatcher(env));
   },
-  scheduled(_event, env) {
-    return sweep(env, dispatcher(env));
+  async scheduled(_event, env) {
+    const send = dispatcher(env);
+    await Promise.all([sweep(env, send), backup(env, send)]);
   },
 } satisfies ExportedHandler<Env>;

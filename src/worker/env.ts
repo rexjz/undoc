@@ -1,4 +1,6 @@
-export interface Env {
+import type { ExtensionEnv } from "./extensions/scope.ts";
+
+export interface Env extends ExtensionEnv {
   DB: D1Database;
   BUCKET: R2Bucket;
   SPACE_DO: DurableObjectNamespace;
@@ -8,4 +10,5 @@ export interface Env {
   AI_API_KEY?: string;
   AI_MODEL?: string;
   REGISTRATION_CODE?: string;
+  REQUIRE_INVITATION?: string;
 }
