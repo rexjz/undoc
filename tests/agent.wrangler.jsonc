@@ -1,0 +1,11 @@
+{
+  "name": "undoc-agent-test",
+  "main": "../src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "d1_databases": [{"binding": "DB", "database_name": "agent-test", "database_id": "agent-test", "migrations_dir": "../migrations"}],
+  "r2_buckets": [{"binding": "BUCKET", "bucket_name": "agent-test"}],
+  "durable_objects": {"bindings": [{"name": "SPACE_DO", "class_name": "SpaceDO"}]},
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["SpaceDO"]}]
+}

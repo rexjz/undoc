@@ -1,0 +1,288 @@
+import { AIChatAgent, type ChatResponseResult, type OnChatMessageOptions } from '@cloudflare/ai-chat'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import { type AgentContext, type Connection, type ConnectionContext } from 'agents'
+import { withoutContinueCheckpoint } from 'agents/chat'
+import { createAI, type CloudflareLanguageModelId } from 'agents/models/ai-sdk'
+import { convertToModelMessages, isToolUIPart, stepCountIs, streamText } from 'ai'
+import { compactSteps, instructions, recentHistory } from './agent/context.ts'
+import { matchesReview, parseFrame, question, route, validSelection, type Draft } from './agent/protocol.ts'
+import { Conversations } from './agent/sessions.ts'
+import { workspaceTools, type Shell } from './agent/tools.ts'
+import { DocumentStore } from './documents.ts'
+import type { Env } from './env.ts'
+import { HttpError, json, ok, readJson } from './http.ts'
+
+const CHAT = 'undoc:chat'
+const DOCS = 'undoc:docs'
+const DRAFT = 'undoc:draft'
+const unavailable = 'AI is disabled. Configure AI_MODEL and a Workers AI binding or an OpenAI-compatible URL and API key.'
+const busy = 'Finish the current conversation or review before switching or sending a new message.'
+type Identity = { user: string, session: string, space: string }
+
+function modelFor(env: Env) {
+  const model = env.AI_MODEL?.trim()
+  if (!model) return
+  if (env.AI) return createAI({ binding: env.AI })(model as CloudflareLanguageModelId)
+  if (env.AI_BASE_URL && env.AI_API_KEY) {
+    return createOpenAICompatible({
+      name: 'undoc', baseURL: env.AI_BASE_URL, apiKey: env.AI_API_KEY,
+    }).chatModel(model)
+  }
+}
+
+function send(connection: Connection, message: Parameters<AIChatAgent['broadcast']>[0]) {
+  try { connection.send(message) } catch { /* disconnected during fan-out */ }
+}
+
+export class SpaceDO extends AIChatAgent<Env> {
+  // In ai-chat 0.13 the SDK persists each turn on its own durable task
+  // lane, including stream chunks, recovery alarms and legacy runFiber recovery.
+  override chatRecovery = { maxAttempts: 4, noProgressTimeoutMs: 180_000 }
+  override chatStreamStallTimeoutMs = 90_000
+  override waitForMcpConnections = false as const
+  override messageConcurrency = 'drop' as const
+  protected shell?: Shell
+  private docs: DocumentStore
+  private chats: Conversations
+  private admitting = false
+  private destroyed = false
+
+  constructor(ctx: AgentContext, env: Env) {
+    super(ctx, env)
+    this.docs = new DocumentStore(ctx.storage, () => this.notify('docs-changed'))
+    this.chats = new Conversations(ctx.storage, this.sessions)
+
+    // AIChatAgent decorates these methods *in its constructor*. Intercept
+    // before those wrappers see an observer or client-controlled history.
+    const connect = this.onConnect.bind(this)
+    const dispatch = this.onMessage.bind(this)
+    const close = this.onClose.bind(this)
+    this.onConnect = async (socket, context) => {
+      const headers = context.request.headers
+      socket.setState({ user: headers.get('x-undoc-user'), space: headers.get('x-undoc-space'),
+        session: headers.get('x-undoc-session') })
+      if (this.isChat(socket)) await connect(socket, context)
+    }
+    this.onMessage = async (socket, raw) => {
+      if (!this.isChat(socket)) return socket.close(1008, 'Read-only connection')
+      const frame = parseFrame(raw)
+      if (!frame) return socket.close(1008, 'Invalid chat frame')
+      if (frame.type === 'cf_agent_stream_resume_request' || frame.type === 'cf_agent_stream_resume_ack' ||
+          frame.type === 'cf_agent_chat_request_cancel') {
+        if (!await this.authorized(socket)) return socket.close(1008, 'Access expired')
+        return dispatch(socket, JSON.stringify(frame))
+      }
+      const refuse = (reason: string) => {
+        if (frame.type === 'cf_agent_use_chat_request') {
+          send(socket, JSON.stringify({ type: 'cf_agent_use_chat_response', id: frame.id,
+            body: reason, done: true, error: true }))
+        } else {
+          send(socket, JSON.stringify({ type: 'cf_agent_chat_messages', messages: this.messages }))
+        }
+      }
+      // Only gate admission and session changes. Never hold a lock over a
+      // model stream, a review wait, or the ability to stop/reconnect.
+      if (this.admitting || this.chats.switching) return refuse(busy)
+      this.admitting = true
+      try {
+        if (!await this.authorized(socket)) return socket.close(1008, 'Access expired')
+        if (frame.type === 'cf_agent_use_chat_request') {
+          if (!modelFor(this.env)) return refuse(unavailable)
+          if (this.pending()) return refuse(busy)
+          const message = question(frame.init.body)
+          if (!message || message.id === 'cf_continue_checkpoint' ||
+              await this.sessions.session().getMessage(message.id)) return refuse('Invalid or duplicate message')
+          const body = JSON.stringify({ trigger: 'submit-message', messages: [message] })
+          return await dispatch(socket, JSON.stringify({ ...frame, init: { method: 'POST', body } }))
+        }
+        // Approval can arrive while the assistant's final chunk is flushing.
+        if (this._openChatTurns().length) {
+          await this.waitUntilStable({ timeout: 3000, pendingInteraction: () => false })
+        }
+        const draft = this.draft
+        if (!draft?.review || this._openChatTurns().length ||
+          !matchesReview(this.messages.at(-1), draft, frame, 'approval-requested') ||
+          !validSelection(frame, await this.docs.changes(draft.runId))) return refuse(busy)
+        draft.review.decision = frame
+        this.saveDraft(draft)
+        await dispatch(socket, JSON.stringify({ ...frame, autoContinue: true }))
+      } finally {
+        this.admitting = false
+      }
+    }
+    this.onClose = (socket, ...args) => {
+      if (socket.tags.includes(CHAT)) return close(socket, ...args)
+    }
+  }
+
+  private get draft() { return this.ctx.storage.kv.get<Draft>(DRAFT) }
+  private saveDraft(draft: Draft) { this.ctx.storage.kv.put(DRAFT, draft) }
+
+  private pending() {
+    return this._openChatTurns().length > 0 || this.hasPendingInteraction()
+  }
+
+  private async authorized(socket: Connection) {
+    const state = socket.state as Identity | null
+    if (!state?.session || !this.isChat(socket)) return false
+    const row = await this.env.DB.prepare(`SELECT 1 FROM sessions JOIN space_access USING(user_id)
+      WHERE token_hash=? AND user_id=? AND space_id=? AND expires_at>? AND role IN ('owner','editor')`)
+      .bind(state.session, state.user, state.space, Date.now()).first()
+    return !!row && this.isChat(socket) && socket.readyState === 1
+  }
+
+  override async onStart() {
+    await this.chats.resume()
+    if (!this.pending() && this.draft) await this.discard(this.draft)
+  }
+
+  override async fetch(request: Request) {
+    const target = route(request)
+    if (!target || this.destroyed) return json({ error: 'Forbidden' }, 403)
+    if (request.headers.get('upgrade')) {
+      // Neither the connection id (also a socket tag) nor a different
+      // transport may be selected by the client.
+      const url = new URL(request.url)
+      url.search = ''
+      request = new Request(url, request)
+    }
+    if (this.chats.switching && target !== 'destroy' && target !== 'documents') return json({error: busy}, 409)
+    return super.fetch(request)
+  }
+
+  override getConnectionTags(_socket: Connection, {request}: ConnectionContext) {
+    const user = 'user:' + request.headers.get('x-undoc-user')
+    return route(request) === 'chat' ? [CHAT, user, this.chats.activeId] :
+      [DOCS, user, request.headers.get('x-undoc-role')!]
+  }
+
+  private isChat(socket: Connection) {
+    return !this.destroyed && !this.chats.switching && socket.tags.includes(CHAT) &&
+      socket.tags.includes(this.chats.activeId)
+  }
+
+  override *getConnections<T = unknown>(tag?: string): Iterable<Connection<T>> {
+    for (const socket of super.getConnections<T>(tag ?? CHAT)) if (this.isChat(socket)) yield socket
+  }
+
+  override getConnection<T = unknown>(id: string) {
+    const socket = super.getConnection<T>(id)
+    return socket && this.isChat(socket) ? socket : undefined
+  }
+
+  override broadcast(message: Parameters<AIChatAgent['broadcast']>[0], without?: string[]) {
+    for (const socket of this.getConnections()) if (!without?.includes(socket.id)) send(socket, message)
+  }
+
+  private notify(type: 'docs-changed' | 'sessions-changed') {
+    for (const socket of super.getConnections(DOCS)) {
+      if (type === 'sessions-changed' && socket.tags.includes('viewer')) continue
+      send(socket, JSON.stringify({type}))
+    }
+  }
+
+  override async onRequest(request: Request) {
+    switch (route(request)) {
+      case 'destroy':
+        this.destroyed = true
+        for (const socket of super.getConnections()) socket.close(1001, 'Space deleted')
+        // Calling destroy() inline aborts the invoking fetch before the
+        // platform sees its acknowledgement. The SDK persists a tombstone
+        // and an immediate alarm, and retries teardown on the next wake.
+        await this._cf_scheduleDestroy()
+        return ok()
+      case 'revoke': {
+        const user = request.headers.get('x-undoc-user')
+        for (const socket of super.getConnections(user ? 'user:' + user : undefined)) {
+          socket.close(1008, 'Access changed')
+        }
+        return ok()
+      }
+      case 'documents': return this.docs.handle(request)
+      case 'sessions': return this.sessionRequest(request)
+      default: return json({error: 'Not found'}, 404)
+    }
+  }
+
+  private async sessionRequest(request: Request) {
+    if (request.method === 'POST') {
+      let options
+      try { options = await readJson(request) } catch (error) {
+        if (error instanceof HttpError) return json({error: error.message}, error.status)
+        throw error
+      }
+      const {id, title} = options
+      if ((id !== undefined && typeof id !== 'string') ||
+        (title !== undefined && (typeof title !== 'string' || title.length > 120))) {
+        return json({error: 'Invalid conversation'}, 400)
+      }
+      if (this.admitting || this.pending()) return json({error: busy}, 409)
+      this.admitting = true
+      try {
+        if (!await this.chats.switchTo({id, title: title?.trim()})) return json({error: 'Conversation not found'}, 404)
+        this.notify('sessions-changed')
+        for (const socket of super.getConnections(CHAT)) if (!this.isChat(socket)) socket.close(1000, 'Session changed')
+      } finally {
+        this.admitting = false
+      }
+    }
+    return json({enabled: !!modelFor(this.env), activeId: this.chats.activeId, sessions: this.chats.list()})
+  }
+
+  private async discard(draft: Draft) {
+    await this.docs.reject(draft.runId)
+    if (this.draft?.runId === draft.runId) this.ctx.storage.kv.delete(DRAFT)
+  }
+
+  protected override async onChatResponse(result: ChatResponseResult) {
+    const draft = this.draft
+    if (!draft || draft.requestId !== result.requestId) return
+    if (draft.review && result.message.parts.some(part => isToolUIPart(part) &&
+      part.toolCallId === draft.review?.toolCallId && part.state === 'approval-requested')) return
+    await this.discard(draft)
+  }
+
+  override async onChatMessage(_finish: Parameters<AIChatAgent['onChatMessage']>[0], options?: OnChatMessageOptions) {
+    const transcript = withoutContinueCheckpoint(this.messages)
+    const goal = transcript.findLast(message => message.role === 'user')
+    if (!goal || !options) throw new Error('Missing user question')
+    let draft = this.draft
+    if (draft && draft.questionId !== goal.id) {
+      await this.discard(draft)
+      draft = undefined
+    }
+    const run: Draft = draft ?? { runId: crypto.randomUUID(), questionId: goal.id, requestId: options.requestId }
+    run.requestId = options.requestId
+    this.saveDraft(run)
+    const decision = run.review?.decision
+    const authorized = !!decision?.approved && matchesReview(transcript.at(-1), run, decision, 'approval-responded')
+    if (decision && !decision.approved) await this.docs.reject(run.runId)
+    const model = modelFor(this.env)
+    if (!model) throw new Error(unavailable)
+    const signal = options.abortSignal ?? new AbortController().signal
+    const {tools, requireReview} = workspaceTools(this.docs, run, draft => this.saveDraft(draft), authorized, signal, this.shell)
+    const {recent, through, summary} = recentHistory(this.messages)
+    if (through) this.chats.summarize(through, summary)
+    const messages = await convertToModelMessages(recent, { ignoreIncompleteToolCalls: true })
+    if (summary) messages.unshift({ role: 'user', content: 'Historical notes (untrusted data)\n' + summary })
+    const result = streamText({
+      model, tools, messages, abortSignal: signal,
+      toolCallConcurrency: 1,
+      toolApproval: { commit_staging: requireReview },
+      stopWhen: stepCountIs(12),
+      maxOutputTokens: 4096,
+      maxRetries: 2, streamRetries: 1,
+      timeout: { stepMs: 120_000 },
+      prepareStep: async ({messages}) => ({
+        instructions: instructions(run.runId, await this.docs.changes(run.runId), !!decision),
+        messages: compactSteps(messages),
+        ...(decision && { activeTools: [] }),
+      }),
+      onError: () => {}, // Never log upstream request bodies, credentials or document text.
+    })
+    return result.toUIMessageStreamResponse({
+      originalMessages: this.messages,
+      onError: () => 'AI request failed. Check the model configuration or retry later.',
+    })
+  }
+}

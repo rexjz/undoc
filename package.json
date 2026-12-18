@@ -13,7 +13,8 @@
     "dev": "pnpm build && pnpm db:local && wrangler dev --local",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
-    "deploy": "pnpm build && wrangler deploy",
+    "test:platform:local": "node --test tests/platform.local.mjs",
+    "deploy": "pnpm build && wrangler deploy --config wrangler.cloud.json",
     "kernel:prepare": "node scripts/prepare-kernel.mjs"
   },
   "pnpm": {
@@ -48,6 +49,7 @@
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vite": "8.4.2",
-    "wrangler": "4.176.0"
+    "wrangler": "4.176.0",
+    "ws": "8.23.1"
   }
 }
