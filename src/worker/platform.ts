@@ -43,6 +43,9 @@ async function route(request: Request, env: Env, send: SendToSpace, url: URL) {
   const auth = /^\/api\/(login|register|logout)$/.exec(pathname);
   const session = sessionHash(request);
   if (auth) {
+    if (auth[1] === "register" && env.REQUIRE_INVITATION === "true" && !env.REGISTRATION_CODE) {
+      throw new HttpError(503, "Registration is closed");
+    }
     const response = await authenticate(request, env.DB, auth[1], env.REGISTRATION_CODE);
     if (session) await closeExpired(env.DB, send, session);
     return response;

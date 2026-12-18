@@ -18,7 +18,7 @@ const match = databases.filter(d => d.name === db.database_name)
 if (match.length !== 1 || !match[0].uuid) throw new Error('Missing or ambiguous D1 database')
 db.database_id = match[0].uuid
 config.ai = { binding: 'AI' }
-config.vars = { ...config.vars, AI_MODEL: process.env.UNDOC_AI_MODEL || '@cf/qwen/qwen3.8-27b' }
+config.vars = { ...config.vars, REQUIRE_INVITATION: 'true', AI_MODEL: process.env.UNDOC_AI_MODEL || '@cf/qwen/qwen3.8-27b' }
 config.workers_dev = target === 'preview'
 config.preview_urls = false
 if (target === 'production') config.routes = [{ pattern: 'undoc.sh', custom_domain: true }]
