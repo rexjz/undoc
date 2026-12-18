@@ -1,14 +1,15 @@
 import kernel from '../../generated/unkernel.wasm'
 import { createKernel, MemoryFs } from 'unkernel/web'
+import { Toolchain } from '../../src/worker/toolchain.ts'
 
 // Local Wrangler fixture. Read twice on the same mount within the upstream
 // metadata TTL, changing both length and content between guest reads.
 export default {
-  async fetch() {
+  async fetch(request, env) {
     const fs = new MemoryFs({ 'note.md': 'old' })
     const vm = await createKernel({
       kernel, memoryMiB: 64, memoryFallbackMiB: [], cpus: 1, jit: false,
-      worker: false, mounts: { '/workspace': fs },
+      worker: false, mounts: { '/workspace': fs, '/opt': new Toolchain(env.BUCKET) },
     })
     try {
       async function shell(command) {
@@ -21,9 +22,12 @@ export default {
       fs.writeFile('/note.md', 'updated by host')
       const after = await shell('cat /workspace/note.md')
       await shell('echo staged > /workspace/new.md')
+      const tools = new URL(request.url).pathname === '/tools'
+        ? await shell('export PATH=/opt/bin:$PATH; jq --version; rg --version; typst --version')
+        : undefined
       const ok = vm.memoryMiB === 64 && !/cache=0x[1-9]|metatimeout=[1-9]/.test(mount)
         && before === 'old' && after === 'updated by host' && fs.readText('/new.md') === 'staged\n'
-      return Response.json({ ok, memoryMiB: vm.memoryMiB, mount, before, after }, { status: ok ? 200 : 500 })
+      return Response.json({ ok, memoryMiB: vm.memoryMiB, mount, before, after, tools }, { status: ok ? 200 : 500 })
     } finally {
       await vm.stop()
     }
