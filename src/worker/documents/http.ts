@@ -1,4 +1,4 @@
-import type { DocumentStore, Entry } from '../documents.ts'
+import type { DocumentStore } from '../documents.ts'
 import { check, DocumentError, jsonBody, validPath, validVersion } from './validation.ts'
 
 function json(body: unknown, status = 200): Response {
@@ -37,9 +37,10 @@ export async function handleDocuments(store: DocumentStore, request: Request): P
       }
     }
     if (route === 'file' && method === 'PUT') {
-      const body = await jsonBody(request)
-      return json(await store.save(validPath(body.path), body.content as string,
-        validVersion(body.version), body.type as Entry['type'] | undefined))
+      const { path, content, type, version } = await jsonBody(request)
+      check(typeof content === 'string', 'Expected file content')
+      check(type === undefined || type === 'dir' || type === 'file', 'Invalid file type')
+      return json(await store.save(validPath(path), content, validVersion(version), type))
     }
     if (route === 'file' && method === 'DELETE') {
       const raw = searchParams.get('version')

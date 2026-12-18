@@ -109,14 +109,18 @@ export class DocumentStore {
 
   private put(
     commit: { seq: number; createdAt: number }, path: string, type: Entry['type'], content: string,
+    baseline?: number,
   ): FileEntry {
     for (const parent of parents(path)) {
-      const existing = this.current(parent)
+      const latest = this.latest(parent)
+      // An approved create must not resurrect a folder deleted during review.
+      check(baseline === undefined || !latest?.untilSeq || latest.untilSeq <= baseline,
+        'Parent directory was deleted: ' + parent, 409)
+      const existing = latest?.untilSeq == null ? latest : undefined
       check(existing?.type !== 'file', 'A parent path is a file', 409)
       if (!existing) this.append(commit, parent, 'dir', '')
     }
-    const result = this.append(commit, path, type, content)
-    return result
+    return this.append(commit, path, type, content)
   }
 
   private checkTreeSize(): void {
@@ -163,7 +167,8 @@ export class DocumentStore {
     const sql = runId === undefined
       ? 'SELECT 1 FROM files WHERE until_seq IS NULL AND path>=? AND path<? LIMIT 1'
       : 'SELECT 1 FROM staging_files WHERE path>=? AND path<? AND run_id=? AND content IS NOT NULL LIMIT 1'
-    return !!this.sql.exec(sql, path + '/', path + '0', ...runId === undefined ? [] : [runId]).toArray().length
+    const params = runId === undefined ? [] : [runId]
+    return this.sql.exec(sql, path + '/', path + '0', ...params).toArray().length > 0
   }
 
   // Capture a baseline even for reads. If the user saves between an AI read and
@@ -225,12 +230,19 @@ export class DocumentStore {
     const term = text(query.trim(), 'search query', 256)
     const match = matchQuery(term)
     if (runId !== undefined) this.run(runId)
-    // Limit to visible hits before loading bodies. Punctuation-only searches
-    // (e.g. an emoji) have no unicode61 tokens and use a literal fallback.
+    // Start at the FTS index and probe visibility only for matches. Joining a
+    // materialized overlay here would scan the full tree on every keystroke.
+    // Punctuation-only searches (e.g. emoji) have no unicode61 tokens.
     const hits = this.sql.exec<{ path: string; id: number }>(
-      overlay + `SELECT v.path, v.id FROM files_fts JOIN visible v ON v.id=files_fts.rowid
-        WHERE ${match ? 'files_fts MATCH ?2' : 'instr(files_fts.path,?2) OR instr(files_fts.plain_text,?2)'}
-        ORDER BY ${match ? 'bm25(files_fts,4,1),' : ''} v.path LIMIT 50`, runId ?? null, match || term,
+      `SELECT coalesce(f.path,s.path) AS path, files_fts.rowid AS id FROM files_fts
+       LEFT JOIN files f ON f.id=files_fts.rowid AND f.until_seq IS NULL
+       LEFT JOIN staging_files s ON s.id=-files_fts.rowid AND s.run_id=?1
+       WHERE (${match ? 'files_fts MATCH ?2' : 'instr(files_fts.path,?2) OR instr(files_fts.plain_text,?2)'})
+       AND (s.id IS NOT NULL OR (f.id IS NOT NULL AND NOT EXISTS (
+         SELECT 1 FROM staging_files WHERE path=f.path AND run_id=?1
+       )))
+       ORDER BY ${match ? 'bm25(files_fts,4,1),' : ''} coalesce(f.path,s.path) LIMIT 50`,
+      runId ?? null, match || term,
     ).toArray()
     return hits.map(({ path, id }) => {
       const { content } = this.sql.exec<{ content: string }>(id > 0
@@ -352,7 +364,7 @@ export class DocumentStore {
           check(base, 'Deleted file no longer exists', 409)
           this.retire(base, commit.seq)
         } else {
-          this.put(commit, path, 'file', content)
+          this.put(commit, path, 'file', content, run.startSeq)
         }
       }
       this.checkTreeSize()
@@ -365,11 +377,13 @@ export class DocumentStore {
   /** Also safe for cancellation, abandoned runs and replayed cleanup calls. */
   async reject(runId: string, paths?: string[]): Promise<void> {
     this.mutate(() => {
-      this.run(runId)
+      const run = this.run(runId)
       for (const draft of this.drafts(runId, paths)) this.dropDraft(draft.id)
-      if (!this.sql.exec('SELECT 1 FROM staging_files WHERE run_id=? LIMIT 1', runId).toArray().length) {
-        this.close(runId)
-      }
+      const remaining = this.sql.exec('SELECT 1 FROM staging_files WHERE run_id=? LIMIT 1', runId).toArray().length
+      // After freeze the only subset decision is commit(..., acceptedPaths).
+      // A separate partial rejection would change the set under a pending approval.
+      check(!remaining || run.state === 'open', 'Review the frozen set in one decision', 409)
+      if (!remaining) this.close(runId)
     })
   }
 

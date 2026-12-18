@@ -60,7 +60,7 @@ test('HTTP CRUD, metadata, empty directories, stale saves and delete/recreate AB
   const create = { path, content: 'abc', version: 0 }
   const first = await request('file', 'PUT', create)
   assert.equal(first.status, 200)
-  const file = await first.json()
+  const file = await first.json() as { mtimeMs: number }
   assert.deepEqual(file, { ...create, version: 1, type: 'file', mtimeMs: file.mtimeMs })
   assert.deepEqual(await (await request(read)).json(), file)
   assert.deepEqual(await (await request('tree')).json(), { files: await store.list() })
@@ -152,6 +152,7 @@ test('diff captures the initial base, overlay is isolated, approval freezes exac
   await assert.rejects(restored.stage('run', 'a', 'swapped'), conflict)
   await assert.rejects(restored.stage('run', 'later', 'added'), conflict)
   await assert.rejects(restored.stage('run', 'new', null), conflict)
+  await assert.rejects(restored.reject('run', ['a']), conflict)
   await assert.rejects(restored.commit('run', 'bad selection', ['a', 'a']), conflict)
   await assert.rejects(restored.commit('run', 'unknown path', ['q']), conflict)
   await assert.rejects(restored.commit('run', 'empty selection', []), invalid)
@@ -205,4 +206,156 @@ test('concurrent edits before staging and intervening create/delete invalidate s
   await store.save('unrelated', 'no conflict', 0)
   await store.commit('fresh', 'success')
   assert.equal((await store.read('a'))?.content, 'three')
+})
+
+test('restore is head-guarded and preserves historic revisions, empty directories, index and pending diffs', async t => {
+  const { store, db, request } = fixture(t)
+  await store.save('empty', '', 0, 'dir')
+  await store.save('notes/t', 'original', 0)
+  await store.save('other', 'original', 0)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM blobs').get()?.n, 2)
+  const target = (await store.history())[0].id
+  await store.remove('empty', 1)
+  await store.save('empty', 'switch type', 0)
+  await store.save('notes/t', 'newtext', 1)
+  await store.remove('other', 1)
+  await store.save('extra/a', 'additional', 0)
+  await store.stage('r', 'notes/t', 'pending')
+  await store.freeze('r')
+  const { commits } = await (await request('history')).json() as { commits: { id: string }[] }
+  const head = commits[0].id
+  assert.equal((await request('restore', 'POST', { id: target, head: target })).status, 409)
+  assert.equal((await request('restore', 'POST', { id: 'missing', head })).status, 404)
+  assert.equal((await request('restore', 'POST', { id: target, head })).status, 200)
+  assert.deepEqual((await store.list()).map(e => [e.path, e.type, e.version]), [
+    ['empty', 'dir', 3], ['notes', 'dir', 1], ['notes/t', 'file', 3], ['other', 'file', 2],
+  ])
+  assert.equal((await store.read('notes/t'))?.content, 'original')
+  assert.equal((await store.search('original')).length, 2)
+  assert.deepEqual(await store.search('newtext'), [])
+  assert.equal((await store.changes('r'))[0].before, 'newtext')
+  await assert.rejects(store.commit('r', 'obsolete'), conflict)
+  assert.equal((await store.history()).length, commits.length + 1)
+  const latest = (await store.history())[0].id
+  assert.equal((await store.history(latest))[0].id, head)
+  await store.restore(head, latest)
+  assert.equal((await store.read('notes/t'))?.content, 'newtext')
+  assert.equal((await store.read('empty'))?.content, 'switch type')
+  assert.equal(await store.read('other'), null)
+  await assert.rejects(store.save('notes/t', 'stale', 2), conflict)
+})
+
+test('committing a draft cannot resurrect a directory deleted during review', async t => {
+  const { store } = fixture(t)
+  await store.save('folder', '', 0, 'dir')
+  await store.stage('run', 'folder/note', 'pending')
+  await store.freeze('run')
+  await store.remove('folder', 1)
+  await assert.rejects(store.commit('run', 'create child'), conflict)
+  assert.deepEqual(await store.list(), [])
+  assert.equal((await store.changes('run')).length, 1)
+  await store.reject('run')
+})
+
+test('export streams a single official snapshot even if mutations interleave', async t => {
+  const { store, request } = fixture(t)
+  assert.deepEqual(await store.export().json(), { files: [] })
+  await store.save('a', 'old', 0)
+  await store.save('sub/文档.md', '中文\n"quotes"', 0)
+  await store.save('z', 'end', 0)
+  const files = await Promise.all((await store.list()).map(e => store.read(e.path)))
+  await store.stage('r', 'preview', 'pending')
+  const response = await request('export', 'GET', undefined, 'viewer')
+  assert.match(response.headers.get('content-disposition') ?? '', /attachment/)
+  await store.save('middle', 'added', 0)
+  await store.save('sub/文档.md', 'new', 1)
+  await store.remove('z', 1)
+  assert.deepEqual(await response.json(), { files })
+})
+
+test('abandoned and partially rejected runs release reservations and cannot be reused', async t => {
+  const { store, wake } = fixture(t)
+  await store.stage('a', 'x', 'foo')
+  await store.stage('a', 'y', 'bar')
+  await store.stage('b', 'z', 'baz')
+  await store.reject('a', ['x'])
+  assert.equal((await store.changes()).length, 2)
+  await store.stage('b', 'x', 'replace')
+  await store.reject('a')
+  await store.reject('a')
+  await store.reject('never-started')
+  await assert.rejects(wake().stage('a', 'y', 'oops'), conflict)
+  await assert.rejects(store.stage('never-started', 'y', 'oops'), conflict)
+  assert.deepEqual(await store.search('bar', 'a'), [])
+  await store.stage('b', 'z', null)
+  await store.stage('b', 'x', null)
+  assert.deepEqual(await store.changes(), [])
+  await assert.rejects(store.freeze('b'), conflict)
+  await store.save('x', 'real', 0)
+  await store.stage('c', 'x', 'edited')
+  await store.stage('c', 'x', 'real')
+  assert.deepEqual(await store.changes(), [])
+})
+
+test('only authorized space members can read, and only editors may mutate or view drafts', async t => {
+  const { store, request } = fixture(t)
+  assert.equal((await store.handle(new Request('https://test/api/spaces/abc/docs/tree'))).status, 403)
+  assert.equal((await request('tree', 'GET', undefined, 'owner', 'another')).status, 403)
+  assert.equal((await request('tree', 'GET', undefined, 'guest')).status, 403)
+  assert.equal((await request('tree', 'GET', undefined, 'viewer')).status, 200)
+  assert.equal((await request('changes', 'GET', undefined, 'viewer')).status, 403)
+  for (const [route, method] of [['file', 'PUT'], ['file', 'DELETE'], ['restore', 'POST']]) {
+    assert.equal((await request(route, method, {}, 'viewer')).status, 403)
+  }
+  for (const route of ['commit', 'stage', 'reject', 'freeze', 'ws']) {
+    assert.equal((await request(route, 'POST', {}, 'owner')).status, 404)
+  }
+  assert.equal((await request('tree', 'POST', {})).status, 405)
+  assert.deepEqual(await store.history(), [])
+})
+
+test('invalid and oversized inputs fail before writing and expose safe JSON errors', async t => {
+  const { store, request, events } = fixture(t)
+  for (const path of ['', '.', '..', '/path', 'a//b', 'x/', 'a/./b', 'a/../b', 'a\\b', 'C:/foo',
+    '\0', 'a\nb', '\ud800', 'e\u0301', ' '.repeat(2), 'x'.repeat(256), '中'.repeat(86), 'a/'.repeat(64) + 'b']) {
+    await assert.rejects(store.save(path, 'content', 0), invalid)
+    await assert.rejects(store.stage('run', path, 'content'), invalid)
+    const error = await request('file', 'PUT', { path, content: 'content', version: 0 })
+    assert.equal(error.status, 400)
+    assert.deepEqual(Object.keys(await error.json() as object), ['error'])
+  }
+  for (const body of [{}, [], null, { version: -1 }, { version: 1.5 }, { version: '0' },
+    { version: 2 ** 53 }, { content: null }, { content: 'x\0' }, { type: 'dir' }, { type: 'link' }]) {
+    const data = body && Object.keys(body).length ? { path: 'x', content: 'value', version: 0, ...body } : body
+    assert.equal((await request('file', 'PUT', data)).status, 400)
+  }
+  for (const version of ['0', 'undefined', '1.2', '1e4', '0x1', '99999999999999999999999']) {
+    assert.equal((await request('file?path=x&version=' + version, 'DELETE')).status, 400)
+  }
+  await assert.rejects(store.stage('', 'x', 'a'), invalid)
+  await assert.rejects(store.search('a'.repeat(257)), invalid)
+  await assert.rejects(store.stage('ok', 'x', '汉'.repeat(180000)), { status: 413 })
+  const malformed = (body: string | Uint8Array<ArrayBuffer>, type = 'application/json') =>
+    store.handle(new Request('https://example.test/api/spaces/abc/docs/file', {
+      method: 'PUT',
+      headers: { 'x-undoc-user': 'u', 'x-undoc-role': 'owner', 'x-undoc-space': 'abc', 'content-type': type },
+      body,
+    }))
+  assert.equal((await malformed('{')).status, 400)
+  assert.equal((await malformed(new Uint8Array([0xff]))).status, 400)
+  assert.equal((await malformed('{}', 'text/plain')).status, 415)
+  assert.equal((await malformed(' '.repeat(4 * 1024 * 1024))).status, 413)
+  assert.equal(events(), 0)
+  assert.deepEqual(await store.list(), [])
+})
+
+test('review size limit is transactional and cleanup releases capacity', async t => {
+  const { store } = fixture(t)
+  const full = 'a'.repeat(512 * 1024)
+  for (const path of ['a', 'b', 'c', 'd']) await store.stage('r', path, full)
+  await assert.rejects(store.stage('q', 'e', 'x'), { status: 413 })
+  assert.equal((await store.changes('r')).length, 4)
+  await store.reject('r')
+  await store.stage('q', 'e', 'x')
+  assert.equal((await store.changes('q')).length, 1)
 })
