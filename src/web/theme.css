@@ -1,0 +1,89 @@
+/* Keep the browser defaults for GFM lists, tables and the editor. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source "./*.tsx";
+
+@custom-variant compact (@media (max-width: 1000px));
+@custom-variant phone (@media (max-width: 760px));
+@custom-variant narrow (@container doc (max-width: 600px));
+@custom-variant tiny (@container doc (max-width: 420px));
+
+@theme inline {
+  --color-*: initial;
+  --spacing: 4px;
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-subtle: var(--subtle);
+  --color-hover: var(--hover);
+  --color-ink: var(--ink);
+  --color-body: var(--body);
+  --color-secondary: var(--secondary);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-control: var(--control);
+  --color-scroll: var(--scroll);
+  --color-dots: var(--dots);
+  --color-brand: var(--brand);
+  --color-accent: var(--accent);
+  --color-wash: var(--wash);
+  --color-selection: var(--selection);
+  --color-action: var(--action);
+  --color-action-hover: var(--action-hover);
+  --color-on-action: var(--on-action);
+  --color-focus: var(--focus);
+  --color-code-bg: var(--code-bg);
+  --color-keyword: var(--keyword);
+  --color-function: var(--function);
+  --color-string: var(--string);
+  --color-danger: var(--danger);
+  --color-danger-bg: var(--danger-bg);
+  --color-success: var(--success);
+  --color-success-bg: var(--success-bg);
+  --color-veil: var(--veil);
+  --color-shadow: var(--shadow);
+  --color-toast: var(--toast);
+  --color-on-toast: var(--on-toast);
+  --color-ember-swatch: var(--ember-swatch);
+  --color-fjord-swatch: var(--fjord-swatch);
+}
+
+:root {
+  color-scheme:light;
+  --canvas:#fffdf9; --surface:#f6f4ef; --raised:#ffffff; --subtle:#f1efe9; --hover:#eae7df;
+  --ink:#201f1d; --body:#353431; --secondary:#504f4b; --muted:#66625c;
+  --line:#e5e1d9; --control:#8b857b; --scroll:#c8c3bb; --dots:#dcd6cb;
+  --brand:#C65D28; --accent:#963e14; --wash:#f9e7d9; --selection:#f7cead;
+  --action:#a64416; --action-hover:#86350f; --on-action:#fff; --focus:var(--accent);
+  --code-bg:#f6f4ef; --keyword:#6b4678; --function:var(--accent); --string:#206440;
+  --danger:#a52837; --danger-bg:#fcecee; --success:#206540; --success-bg:#e6f5ea;
+  --veil:#1e1d1a47; --shadow:#201c141c; --toast:var(--ink); --on-toast:var(--canvas);
+  --ember-swatch:#C65D28; --fjord-swatch:#007581;
+}
+:root[data-theme="fjord"] {
+  --canvas:#f9fcff; --surface:#ebf2f8; --raised:#fff; --subtle:#e5edf7; --hover:#dce7f2;
+  --ink:#112941; --body:#223c53; --secondary:#39536d; --muted:#4b6176;
+  --line:#d5e1ec; --control:#728497; --scroll:#b9cad9; --dots:#cfdce8;
+  --brand:#007581; --accent:#005c67; --wash:#d5eeef; --selection:#afe1e6;
+  --action:#006976; --action-hover:#004e59; --code-bg:#edf4fa; --keyword:#564cac;
+}
+:root[data-mode="dark"] {
+  color-scheme:dark;
+  --canvas:#1e1e1d; --surface:#191918; --raised:#292928; --subtle:#2c2b29; --hover:#383734;
+  --ink:#f7f4ed; --body:#e0ded9; --secondary:#cbc7c0; --muted:#b6b1a8;
+  --line:#393835; --control:#8d877e; --scroll:#524e48; --dots:#3e3c38;
+  --brand:#f38b50; --accent:#ffab76; --wash:#442e23; --selection:#68432f;
+  --action:#ff9e65; --action-hover:#ffb589; --on-action:#28190e;
+  --code-bg:#252523; --keyword:#d6a7e5; --string:#91d8ad;
+  --danger:#ff9ca9; --danger-bg:#431f29; --success:#8bdfac; --success-bg:#173927;
+  --veil:#05060894; --shadow:#0005; --ember-swatch:#f38b50; --fjord-swatch:#5dd4ca;
+}
+:root[data-theme="fjord"][data-mode="dark"] {
+  --canvas:#101e2c; --surface:#0c1825; --raised:#192c3e; --subtle:#1c3044; --hover:#243e52;
+  --ink:#f0f7ff; --body:#d7e5f4; --secondary:#b9cfe0; --muted:#a7bed2;
+  --line:#263d51; --control:#829db4; --scroll:#435d76; --dots:#30495f;
+  --brand:#5dd4ca; --accent:#7de5db; --wash:#123d46; --selection:#225560;
+  --action:#5dd4ca; --action-hover:#81e7de; --on-action:#0a2529;
+  --code-bg:#15283a; --keyword:#c1b5ff;
+}
