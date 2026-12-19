@@ -1,5 +1,7 @@
 # UnDoc 多主题评估 · 烧橙与峡湾
 
+> 本文记录迁移前的评估。当前实现、生产包验证和新版基准见 [Tailwind 迁移验收](tailwind-migration.md)。如需复现本文实验，请使用提交 `df4cf7e` 的源码及脚本。
+
 2026-12-20（上海） · 代码基线 `bd4a73f` · [交互原型](undoc-ui-prototype.html) · [体验指南](undoc-ui-proposal.md) · [浅色](workspace-desktop.png) / [深色](workspace-dark.png) / [峡湾](workspace-fjord-dark.png)
 
 **建议现在选 A，保留 CSS，先抽出语义变量。** 同一组助手组件用三种方法都能在运行时换肤。加入第三套配色时，每种方法都只追加两组变量，组件改动为零。Tailwind v4 的价值在统一组件的写法和状态组合。当前项目更直接的问题是 67 条普通声明仍有颜色字面量，另有外置 SVG、CodeMirror 高亮、账号偏好和首屏恢复需要单独处理。先解决这些，保留以后接入 Tailwind 的接口。
@@ -20,7 +22,7 @@
 
 ## 项目基线与容易漏掉的地方
 
-- [依赖](../../package.json) 与 [锁文件](../../pnpm-lock.yaml) 为 React 19.3.1、Vite 8.4.2、lucide-react 1.94.0、react-markdown 10.1.0、remark-gfm 4.0.1、@uiw/react-codemirror 4.25.14、@codemirror/lang-markdown 6.5.3。未引入 Tailwind。[入口](../../src/web/main.tsx) 先加载 [styles.css](../../src/web/styles.css)，再加载 [panels.css](../../src/web/panels.css)，目前均未分层。
+- [依赖](../../package.json) 与 [锁文件](../../pnpm-lock.yaml) 为 React 19.3.1、Vite 8.4.2、lucide-react 1.94.0、react-markdown 10.1.0、remark-gfm 4.0.1、@uiw/react-codemirror 4.25.14、@codemirror/lang-markdown 6.5.3。未引入 Tailwind。[入口](../../src/web/main.tsx) 先加载 `styles.css`，再加载 `panels.css`，目前均未分层。
 - 用 PostCSS 8.5.35 在临时副本遍历两文件。共 310 行、255 个规则节点（含关键帧，逗号选择器按一条计）、736 个声明（含自定义属性）。按值匹配十六进制颜色、`white`、`black` 和 RGB/HSL/OKLCH 函数，含阴影、渐变和遮罩，排除 `transparent`、变量引用、SVG 和 JS。两文件分别 59 与 18 处，合计 77 次、69 种原写法，落在 74 条声明中。扣掉根部 7 个颜色变量，剩 **50 + 17 条**需检查。不同写法可同色，遮罩黑也不必盲目换色。
 - 对 `src/web/*.tsx` 逐字匹配，12 个文件有 168 处 `className=`，其中 7 处以表达式开头。唯一 `style={` 是 [Sidebar](../../src/web/Sidebar.tsx) 的目录缩进，保留数值计算。数字表示审查范围，不等于必须改动的组件数。[Workspace](../../src/web/Workspace.tsx) 的 1000 px JS 断点与 CSS 成对工作，另有 760 px 媒体查询及 600 / 420 px 文档容器查询，替换为默认断点会错开抽屉和工具栏。
 - [品牌组件](../../src/web/ui.tsx) 和 [助手](../../src/web/Assistant.tsx) 使用外置 [Logo](../../public/undoc.svg) 和 [星标](../../public/spark.svg)。两者的蓝色渐变不会继承宿主页面变量。桌面登录还有 `paper.webp` 配合 multiply 混合，移动端另有蓝白渐变。[入口 HTML](../../index.html) 的 favicon 与 theme-color 也独立。

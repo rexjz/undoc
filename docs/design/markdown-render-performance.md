@@ -1,5 +1,7 @@
 # Markdown 渲染性能与 Tailwind 选型
 
+> 本文记录迁移前的评估。当前实现、生产包验证和新版基准见 [Tailwind 迁移验收](tailwind-migration.md)。如需复现本文实验，请使用提交 `df4cf7e` 的源码及脚本。
+
 **可以把 Tailwind v4 用在整个 React 界面。若优先保证 Markdown 的速度和正确性，建议采用 B，正文继续独立排版，分批迁移界面。** 这次实测覆盖工作区与助手的代表性容器。没有看到可靠的渲染提速，也无法保证全站迁完后零回退。若唯一目标是提速，先保留现状，优化预览重挂载和长回复重复解析。体积与构建耗时没有参与这次判断。
 
 - 普通文首次预览，A 现状、B 外层 Tailwind、C 连正文一起迁移，中位数分别为 **22.05、23.00、22.70 ms**。短文均约一帧。
@@ -70,7 +72,7 @@
 
 | 组 | 对照范围 | 刻意保持相同的部分 |
 | --- | --- | --- |
-| A 现状 | 原始 [styles.css](../../src/web/styles.css) 与 [panels.css](../../src/web/panels.css) | 下述计时探针、暗色试验样式与保留预览开关三组共用 |
+| A 现状 | 原始 `styles.css` 与 `panels.css` | 下述计时探针、暗色试验样式与保留预览开关三组共用 |
 | B 外层 Tailwind | 将工作区、侧栏、文档栏、预览滚动容器、助手栏、消息列表、提问气泡、回复 8 个类的基础规则换成实际 Tailwind 工具类，删除对应旧规则 | 正文、代码、表格的 CSS 及 Markdown.tsx 保持原样。现有小控件、断点与 CodeMirror 样式保留 |
 | C 正文也用 Tailwind | 在 B 上再移除正文、代码和表格的基础排版规则，改为 article 上静态的 [后代选择器变体](https://tailwindcss.com/docs/hover-focus-and-other-states#using-arbitrary-variants)，如 `tw:[&_h2]:text-[1.52em]`。仅替换 article 的 className | 生成相同的子树，无逐节点 JS 加类。文章宽度、容器查询、助手标题尺寸仍共用。此结果只适用于这种写法 |
 
