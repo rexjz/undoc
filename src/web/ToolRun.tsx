@@ -4,7 +4,7 @@ import { memo, useState } from 'react'
 import { toolState, toolSummary, type Call } from './chatParts'
 import { useI18n } from './i18n'
 
-const row = 'group flex w-full items-center gap-2 rounded-lg px-2.5 text-left text-[12px] text-muted transition-colors hover:bg-hover compact:min-h-11 [&_svg]:size-3.5'
+const row = 'group flex w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[12px] text-muted transition-colors hover:bg-hover compact:min-h-11 [&_svg]:size-3.5'
 const output = 'max-h-52 overflow-auto rounded-md bg-code-bg p-2.5 font-mono text-[12px] leading-5 whitespace-pre-wrap wrap-anywhere'
 
 function Summary({ call }: { call: Call }) {
@@ -17,11 +17,11 @@ function Summary({ call }: { call: Call }) {
   const state = toolState(call)
   const failed = state === 'output-error' || state === 'output-denied'
   const running = state === 'input-streaming' || state === 'input-available'
-  const status = name === 'commit_staging' && result?.committed ? t.saved : t.toolStates[state]
+  const status = state === 'output-available' && name === 'commit_staging' && result?.committed ? t.saved : t.toolStates[state]
   return <>
-    <span className="max-w-[48%] truncate font-medium text-body" title={label}>{label}</span>
+    <span className="max-w-[46%] truncate font-medium text-body" title={label}>{label}</span>
     <span className="min-w-0 flex-1 truncate" title={summary}>{summary}</span>
-    <span className={'flex shrink-0 items-center gap-1 ' + (failed ? 'text-danger' : running ? 'text-accent' : '')}>
+    <span className={'flex shrink-0 items-center gap-1 whitespace-nowrap ' + (failed ? 'text-danger' : running ? 'text-accent' : '')}>
       {state === 'output-error' ? <CircleAlert /> : state === 'output-denied' ? <CircleSlash />
         : running ? <LoaderCircle className="motion-safe:animate-spin" />
         : state === 'output-available' && <Check className="text-success" />}
@@ -37,17 +37,22 @@ const Details = memo(function Details({ call }: { call: Call }) {
   const input = call.input ?? ('rawInput' in call ? call.rawInput : undefined)
   const error = call.errorText ?? call.approval?.reason
   return <div className="grid min-w-0 grid-cols-1 gap-1.5 px-2.5 pt-1 pb-2.5 text-[12px] text-muted">
+    {input === undefined && call.state === 'input-streaming' && <span>{t.toolStates[call.state]}…</span>}
     {input !== undefined && <><span>{t.toolInput}</span><pre className={output + ' text-body'}>{JSON.stringify(input, null, 2)}</pre></>}
     {error && <pre className={output + ' text-danger'}>{error}</pre>}
-    {call.output !== undefined && <><span>{t.toolOutput}</span>
-      <pre className={output + (toolState(call) === 'output-error' ? ' text-danger' : ' text-body')}>{JSON.stringify(call.output, null, 2)}</pre></>}
+    {call.output !== undefined && <>
+      <span className={toolState(call) === 'output-error' ? 'text-danger' : undefined}>{t.toolOutput}</span>
+      <pre className={output + ' text-body'}>{JSON.stringify(call.output, null, 2)}</pre>
+    </>}
   </div>
 })
 
-export function ToolRun({ calls, pause }: { calls: Call[]; pause: () => void }) {
+export const ToolRun = memo(function ToolRun({ calls, reveal }: {
+  calls: Call[]; reveal: (button: HTMLButtonElement) => void
+}) {
   const { t } = useI18n()
   const [expanded, setExpanded] = useState(false)
-  const [selected, setSelected] = useState<Call['toolCallId']>()
+  const [selected, setSelected] = useState<number>()
   const latest = calls[calls.length - 1]
   const single = calls.length === 1
   const earlierIssues = calls.some((call, i) => {
@@ -56,28 +61,28 @@ export function ToolRun({ calls, pause }: { calls: Call[]; pause: () => void }) 
     return status === 'output-error' || status === 'output-denied'
   })
   return <div className={'rounded-lg ' + (expanded ? 'inset-ring inset-ring-line' : '')}>
-    <button type="button" className={row + ' min-h-9 gap-1.5 bg-surface'} aria-expanded={expanded} onClick={() => {
+    <button type="button" className={row + ' min-h-9 bg-surface'} aria-expanded={expanded} onClick={event => {
       if (!expanded) {
-        pause()
-        if (single) setSelected(latest.toolCallId)
+        reveal(event.currentTarget)
+        if (single) setSelected(0)
       }
       setExpanded(!expanded)
     }}>
-      <span className={'flex shrink-0 items-center gap-1 border-r border-line pr-2 font-medium tabular-nums ' + (earlierIssues ? 'text-danger' : '')}
-        title={earlierIssues ? t.toolIssues : t.toolCount(calls.length)}>
-        {earlierIssues ? <CircleAlert /> : <Layers />}
+      <span className="flex shrink-0 items-center gap-1 border-r border-line pr-2 font-medium tabular-nums" title={t.toolCount(calls.length)}>
+        <Layers />
         <span aria-hidden="true">{calls.length}</span>
-        <span className="sr-only">{t.toolCount(calls.length)} {earlierIssues && t.toolIssues}</span>
+        <span className="sr-only">{t.toolCount(calls.length)}</span>
       </span>
+      {earlierIssues && <span title={t.toolIssues} className="flex text-danger"><CircleAlert /><span className="sr-only">{t.toolIssues}</span></span>}
       <Summary call={latest} />
     </button>
     {expanded && (single ? <Details call={latest} /> : <ol className="m-0 list-none px-1 py-1">
       {calls.map((call, index) => {
-        const open = selected === call.toolCallId
-        return <li key={call.toolCallId}>
-          <button type="button" className={row + ' min-h-8 aria-expanded:bg-subtle'} aria-expanded={open} onClick={() => {
-            if (!open) pause()
-            setSelected(open ? undefined : call.toolCallId)
+        const open = selected === index
+        return <li key={index + ':' + call.toolCallId}>
+          <button type="button" className={row + ' min-h-8 aria-expanded:bg-subtle'} aria-expanded={open} onClick={event => {
+            if (!open) reveal(event.currentTarget)
+            setSelected(open ? undefined : index)
           }}>
             <span className="w-4 shrink-0 text-center tabular-nums">{index + 1}</span>
             <Summary call={call} />
@@ -87,4 +92,4 @@ export function ToolRun({ calls, pause }: { calls: Call[]; pause: () => void }) 
       })}
     </ol>)}
   </div>
-}
+})

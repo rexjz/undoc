@@ -2,7 +2,7 @@ import { hint, link, menuItem, muted, notice, primary, rows, topbar } from './cl
 import type { SessionLocale } from '../locale'
 import { messages } from './messages'
 import { useI18n, LanguageSwitch } from './i18n'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAgent } from 'agents/react'
 import { useAgentChat } from '@cloudflare/ai-chat/react'
 import { getToolName, isToolUIPart } from 'ai'
@@ -38,6 +38,7 @@ export default function Assistant(props: Props) {
   }, [url, props.revision, retry])
   const active = sessions?.sessions.find(s => s.id === sessions.activeId)
   const policy = active?.locale ?? null
+  const chatLanguage = policy ? t.chatLanguage(language(policy)) : t.unbound
   const close = () => { setModal(undefined); task.setError('') }
   async function switchTo(data: { id: string } | { title: string }) {
     const result = await request<Sessions>(url, 'POST', data)
@@ -49,9 +50,12 @@ export default function Assistant(props: Props) {
   return <>
     <header className={topbar + ' gap-1 pr-2 pl-4'}>
       <Spark />
-      <div className="min-w-0 flex-1 pl-1.5 leading-snug">
+      <div className="@container min-w-0 flex-1 pl-1.5 leading-snug">
         <h2 className="truncate text-[14px] font-semibold tracking-tight" title={active?.title}>{active?.title || t.assistant}</h2>
-        {sessions && <small className="block truncate">{policy ? t.chatLanguage(language(policy)) : t.unbound}</small>}
+        {sessions && <small className="block truncate" title={chatLanguage}>
+          <span className="@max-[180px]:sr-only">{chatLanguage}</span>
+          <span aria-hidden="true" className="@min-[180px]:hidden">{policy ? language(policy) : t.unbound}</span>
+        </small>}
       </div>
       <IconButton title={t.chatHistory} disabled={!sessions} onClick={() => setModal('history')}><History /></IconButton>
       <IconButton title={t.newChat} disabled={!sessions?.enabled || savingLanguage} onClick={() => setModal('new')}><Plus /></IconButton>
@@ -106,6 +110,7 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
   const [away, setAway] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const follow = useRef(true)
+  const lastTop = useRef(0)
   const agent = useAgent({ agent: 'space-do', name: id,
     onOpen: () => setConnected(true), onClose: () => setConnected(false),
   })
@@ -120,6 +125,17 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
   const draft = pending?.input as { runId: string; summary: string } | undefined
   const disabled = (!policy && savingLanguage) || !enabled || !!pending || !connected || sending
   const blocks = useMemo(() => chatBlocks(chat.messages), [chat.messages])
+  const reveal = useCallback((button: HTMLButtonElement) => {
+    follow.current = false
+    requestAnimationFrame(() => {
+      const viewport = list.current
+      const item = button.parentElement
+      if (!viewport || !item || !button.isConnected) return
+      // Show the newly opened content without scrolling its heading away.
+      item.scrollIntoView({ block: item.offsetHeight > viewport.clientHeight ? 'start' : 'nearest' })
+      if (viewport.scrollHeight <= viewport.clientHeight) follow.current = true
+    })
+  }, [])
   function jumpToLatest() {
     follow.current = true
     setAway(false)
@@ -177,19 +193,27 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
   const changed = last?.parts.some(part => part.type === 'data-undoc-apply' &&
     (part.data as {status: string}).status === 'applied' || isToolUIPart(part) && part.state === 'output-available' &&
     getToolName(part) === 'commit_staging' && (part.output as { committed?: boolean })?.committed)
+  const tail = blocks.at(-1)
+  const latest = tail?.kind === 'tools' ? tail.calls.at(-1) : undefined
+  const runningTool = latest?.state === 'input-available' || latest?.state === 'input-streaming'
+  const jump = away && <IconButton className="bg-wash text-accent" title={t.latest} onClick={jumpToLatest}><ArrowDown /></IconButton>
   const followUp = changed ? copy.checkChanges : copy.followUp
   return <>
-    <div className="relative min-h-24 flex-1">
+    <div className="min-h-24 flex-1">
       <div className="h-full overflow-auto overscroll-contain wrap-anywhere" ref={list} onScroll={e => {
         const el = e.currentTarget
         const distance = el.scrollHeight - el.scrollTop - el.clientHeight
-        follow.current = distance < 24
-        setAway(distance > 40)
+        // Stream updates can anchor content and fire a scroll event before
+        // ResizeObserver runs. Only an upward scroll should break following.
+        if (distance < 24) follow.current = true
+        else if (el.scrollTop < lastTop.current) follow.current = false
+        lastTop.current = el.scrollTop
+        setAway(!follow.current && distance > 40)
       }}>
         <div ref={transcript} className="flex min-h-full flex-col gap-2.5 px-4 py-4">
           {!chat.messages.length && <div className="mx-auto my-auto w-full max-w-[360px] py-3" lang={enabled ? sessionLocale : locale}>
             <h2 className="text-[19px] font-semibold tracking-tight">{enabled ? copy.intro : t.disabled}</h2>
-            <p className="mt-1 mb-4 text-[13px] leading-relaxed text-muted">{enabled ? copy.about : t.disabledHelp}</p>
+            <p className="mt-1 mb-4 text-[13px] leading-relaxed text-pretty text-muted">{enabled ? copy.about : t.disabledHelp}</p>
             {enabled && prompts.map((prompt, i) => {
               const Icon = [FileText, Pencil, Sparkle][i]
               return <button className={suggestion} key={prompt} onClick={() => {
@@ -200,7 +224,7 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
           </div>}
           {blocks.map(block => {
             const { key } = block
-            if (block.kind === 'user') return <div key={key} className="mt-2 mb-1 ml-auto w-fit max-w-[90%] rounded-xl rounded-br-sm bg-wash px-3 py-2 whitespace-pre-wrap text-ink first:mt-0">{block.text}</div>
+            if (block.kind === 'user') return <div key={key} className="mt-2 mb-1 ml-auto w-fit max-w-[90%] rounded-xl rounded-br-sm bg-wash px-3 py-2 whitespace-pre-wrap text-pretty text-ink first:mt-0">{block.text}</div>
             if (block.kind === 'text') return <div key={key} className="response"><Markdown content={block.text} open={open} /></div>
             if (block.kind === 'apply') return block.status === 'applied'
               ? <p key={key} role="status" className="flex items-start gap-1.5 text-[12px] text-success"><CircleCheck className="mt-0.5 size-4" />{t.applied(block.count)}</p>
@@ -211,20 +235,18 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
               <p className="mt-1 mb-3">{draft.summary}</p>
               <button className={primary + ' w-full'} onClick={() => setReview(true)}>{t.reviewChanges}</button>
             </div>
-            return <ToolRun key={key} calls={block.calls} pause={() => { follow.current = false }} />
+            return <ToolRun key={key} calls={block.calls} reveal={reveal} />
           })}
           {enabled && !pending && !busy && !chat.error && last?.role === 'assistant' && !text &&
             <button className={suggestion + ' border border-line'} lang={sessionLocale} onClick={() => {
               setText(followUp)
               input.current?.focus()
             }}><Sparkle className="text-accent" /><span><span className="sr-only">{copy.nextStep} · </span>{followUp}</span>{arrow}</button>}
-          {busy && !pending && <div role="status" className="flex items-center gap-2 text-[12px] text-muted">
+          {busy && !pending && <div role="status" className={'flex items-center gap-2 text-[12px] text-muted ' + (runningTool && !chat.isRecovering ? 'invisible' : '')}>
             <LoaderCircle className="size-3.5 text-accent motion-safe:animate-spin" />{chat.isRecovering ? t.recovering : t.processing}
           </div>}
         </div>
       </div>
-      {away && <IconButton className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-line bg-raised shadow-sm"
-        title={t.latest} onClick={jumpToLatest}><ArrowDown /></IconButton>}
     </div>
     {(!connected || chat.connectionError) && <div role="status" className="flex flex-wrap items-center justify-between gap-x-2 bg-surface px-4 py-1 text-[13px] text-muted">
       {t.connecting}<button className={link} onClick={() => agent.reconnect()}>{t.reconnect}</button></div>}
@@ -245,6 +267,7 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
                 input.current?.focus()
               }}><FileText className="size-4" /><span className="truncate">{basename(path)}</span></button>}
             <div className="mr-auto" />
+            {jump}
             <LanguageSwitch />
             {busy && !pending ? <IconButton solid className="rounded-lg" title={t.stop} onClick={() => void chat.stop()}><Square className="size-3.5" fill="currentColor" /></IconButton>
               : <IconButton type="submit" solid className="rounded-lg" title={t.send} disabled={!text.trim() || disabled}><ArrowUp className="size-5" /></IconButton>}
@@ -254,7 +277,7 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
           {requireApproval ? <FileCheck className="size-3.5" /> : <CloudCheck className="size-3.5" />}
           {requireApproval ? t.manual : t.automatic}</p>}
       </> : <div className="flex items-center justify-between gap-2">
-        {chat.messages.length > 0 && <p>{t.noModel}</p>}<LanguageSwitch />
+        {chat.messages.length > 0 && <p>{t.noModel}</p>}{jump}<LanguageSwitch />
       </div>}
     </footer>
     {review && draft && <Suspense fallback={<Loading />}><Review {...{ id, connected, decide, ...draft }} close={() => setReview(false)} /></Suspense>}

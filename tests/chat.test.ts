@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { ToolRun } from '../src/web/ToolRun.tsx'
+import { I18n } from '../src/web/i18n.tsx'
 import type { UIMessage } from 'ai'
 import { chatBlocks, toolState, toolSummary, type Call } from '../src/web/chatParts.ts'
 
@@ -55,4 +59,24 @@ test('tool status includes failed commands, application errors, rejection and pr
   assert.match(toolSummary(call), /^echo hi x+$/)
   assert.ok(toolSummary(call).length <= 160)
   assert.equal(toolSummary(read('doc')), 'doc.md')
+})
+
+test('collapsed tools render only the latest summary and flag earlier issues without formatting payloads', () => {
+  const first: Call = { type: 'tool-read_file', toolCallId: 'old', input: { path: 'old.md' },
+    state: 'output-error', errorText: 'hidden failure details' }
+  const latest: Call = {
+    type: 'tool-read_file', state: 'output-available', toolCallId: 'latest', input: { path: 'brief.md' },
+    output: { toJSON() { throw new Error('Large tool payload was serialized while closed') } },
+  }
+  const html = renderToStaticMarkup(createElement(I18n, {
+    children: createElement(ToolRun, { calls: [first, latest], reveal() {} }),
+  }))
+  assert.equal(html.match(/<button /g)?.length, 1)
+  assert.match(html, /aria-expanded="false"/)
+  assert.match(html, /2 tool calls/)
+  assert.match(html, /Earlier call failed/)
+  assert.match(html, /Read document/)
+  assert.match(html, /brief\.md/)
+  assert.match(html, /Done/)
+  assert.doesNotMatch(html, /<pre|hidden failure details|old\.md/)
 })
