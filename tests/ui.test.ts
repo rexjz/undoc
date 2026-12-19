@@ -1,8 +1,32 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { attachment, newPath, type DocumentFile } from '../src/web/api.ts'
+import { attachment, confirmSession, newPath, type DocumentFile } from '../src/web/api.ts'
 import { Documents } from '../src/web/documents.ts'
 import { claimReload } from '../src/web/recovery.tsx'
+
+test('login rechecks a missing cookie once with a fresh same-origin read', async t => {
+  const expected = { id: 'a', email: 'a@example.org' }
+  const reads: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    reads.push(init.method + ' ' + url)
+    assert.equal(init.credentials, 'same-origin')
+    assert.equal(init.cache, 'no-store')
+    return Response.json({ user: reads.length === 1 ? null : expected })
+  })
+  assert.deepEqual(await confirmSession(expected), expected)
+  assert.deepEqual(reads, ['GET /api/me', 'GET /api/me'])
+})
+
+test('login reports a blocked cookie or a different account before entering a space', async t => {
+  const expected = { id: 'a', email: 'a@example.org' }
+  let user = null as typeof expected | null
+  const read = t.mock.method(globalThis, 'fetch', async () => Response.json({ user }))
+  await assert.rejects(confirmSession(expected), /Cookie/)
+  assert.equal(read.mock.callCount(), 2)
+  user = { id: 'b', email: 'b@example.org' }
+  await assert.rejects(confirmSession(expected), /其他账号/)
+  assert.equal(read.mock.callCount(), 3)
+})
 
 test('path entry normalizes Unicode, preserves explicit extensions and rejects traversal', () => {
   assert.equal(newPath(' 资料/草稿 ', false), '资料/草稿.md')

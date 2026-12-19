@@ -70,6 +70,18 @@ export async function request<T>(url: string, method = 'GET', data?: unknown, si
   return result as T
 }
 
+// A successful login POST alone doesn't tell us whether the browser accepted
+// the session cookie. Retry only the read, never a login or registration.
+export async function confirmSession(expected: User) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { user } = await request<{ user: User | null }>('/api/me')
+    if (user?.id === expected.id) return user
+    if (user) throw new Error('当前浏览器已登录其他账号。请刷新页面，或在无痕窗口中登录。')
+    if (!attempt) await new Promise(resolve => setTimeout(resolve, 400))
+  }
+  throw new Error('账号验证通过，但浏览器未保持登录。请允许本站使用 Cookie，或在系统浏览器中打开本站后登录。')
+}
+
 export function attachment(url: string, file: File) {
   const label = file.name.replace(/[\r\n]/g, ' ').replace(/[\\[\]]/g, '\\$&')
   return (file.type.startsWith('image/') ? '!' : '') + '[' + label + '](<' + url.replace(/>/g, '%3E') + '>)'

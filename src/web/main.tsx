@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react'
-import { cache, readCache, request, type Space, type User } from './api'
+import { cache, confirmSession, readCache, request, type Space, type User } from './api'
 import { Alert, Brand, IconButton, InputForm, Loading, useTask } from './ui'
 import { Boundary, handlePreloadError } from './recovery'
 import './styles.css'
@@ -34,7 +34,9 @@ function Auth({ success, expired }: { success: (user: User) => void; expired: bo
       const data = Object.fromEntries(new FormData(e.currentTarget))
       void task.run(async () => {
         const { user } = await request<{ user: User }>(register ? '/api/register' : '/api/login', 'POST', data)
-        success(user)
+        // Registration already succeeded even if this browser can't keep a session.
+        if (register) setRegister(false)
+        success(await confirmSession(user))
       })
     }}>
       <label>邮箱<div className="field"><Mail /><input required name="email" type="email" placeholder="请输入邮箱地址" autoComplete="email" /></div></label>
