@@ -21,5 +21,9 @@ config.ai = { binding: 'AI' }
 config.vars = { ...config.vars, REQUIRE_INVITATION: 'true', AI_MODEL: process.env.UNDOC_AI_MODEL || '@cf/qwen/qwen3.8-27b' }
 config.workers_dev = target === 'preview'
 config.preview_urls = false
-if (target === 'production') config.routes = [{ pattern: 'undoc.sh', custom_domain: true }]
+if (target === 'production') {
+  config.routes = [{ pattern: 'undoc.sh', custom_domain: true }]
+  // Enforce HTTPS before static files and SPA navigation can bypass the Worker.
+  config.assets.run_worker_first = true
+}
 await writeFile(new URL('wrangler.cloud.json', root), JSON.stringify(config, null, 2) + '\n')
