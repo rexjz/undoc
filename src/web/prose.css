@@ -1,0 +1,38 @@
+.preview > :is(.prose, pre) { max-width: 960px; margin: 0 auto; padding: 26px var(--gutter) 85px; font-size: 17px }
+.preview > pre { white-space: pre-wrap; overflow-wrap: anywhere }
+.prose { overflow-wrap: anywhere; line-height: 1.68; color: var(--body) }
+.prose :is(h1,h2,h3,h4,h5,h6) { margin: 1.1em 0 .5em; line-height: 1.35; color: var(--ink); font-weight: 700 }
+.prose h1 { font-size: 2.24em; letter-spacing: -.025em; margin-bottom: .4em }
+.prose h2 { font-size: 1.52em }
+.prose h3 { font-size: 1.22em }
+.prose > :first-child { margin-top: 0 }
+.prose p { margin: 0 0 .7em }
+.prose :is(ul,ol) { margin: .45em 0 1em; padding-left: 1.8em }
+.prose li { padding-left: .2em; margin: .15em 0 }
+.prose li::marker { color: var(--accent); font-weight: 550 }
+.prose .task-list-item { list-style: none }
+.prose .task-list-item input { margin-left: -1.8em }
+.prose blockquote { border-left: 3px solid var(--accent); margin: 1.2em 0; padding: .15em 1.4em; color: var(--secondary) }
+.prose blockquote p:last-child { margin-bottom: 0 }
+.prose hr { margin: 2em 0; border: 0; border-top: 1px solid var(--line) }
+.prose img { display: block; max-width: 100%; height: auto; border-radius: 6px }
+.prose .external-image { display: inline-flex; align-items: center; gap: 6px }
+.prose code { background: var(--subtle); padding: .16em .35em; border-radius: 4px; font-size: .92em; font-family: "SFMono-Regular", Consolas, monospace }
+.prose .code { position: relative; margin: 1em 0 }
+.prose .code pre { background: var(--code-bg); border: 1px solid var(--line); padding: 1em; border-radius: 7px; overflow: auto; line-height: 1.6 }
+.prose .code pre { padding-right: 44px }
+.prose .code code { background: transparent; padding: 0 }
+.prose .code button { position: absolute; right: 6px; top: 6px; background: var(--code-bg); color: var(--muted) }
+.prose .code svg { width: 16px }
+.prose .table-scroll { overflow: auto; margin: 1em 0 }
+.prose table { border-collapse: collapse; min-width: 100%; text-align: left }
+.prose th { background: var(--surface) }
+.prose td, .prose th { padding: 7px 12px; border: 1px solid var(--line) }
+
+.response .prose h1, .response .prose h2 { font-size: 1.17em }
+@container doc (max-width: 600px) {
+  .preview > :is(.prose, pre) { font-size: 16px }
+}
+@container doc (max-width: 420px) {
+  .preview .prose h1 { font-size: 1.8em }
+}

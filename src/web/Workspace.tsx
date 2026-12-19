@@ -1,6 +1,8 @@
+import { Appearance } from './Appearance'
+import { actions, danger, hint, link, menuItem, muted, notice, primary, rows, secondary, segment, segments, topbar } from './classes'
 import { errorText } from './errors'
-import { useI18n, usePageTitle } from './i18n'
-import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { LanguageSwitch, useI18n, usePageTitle } from './i18n'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ProposalNotice } from './ProposalNotice'
 import {
   Check, ChevronRight, CloudCheck, CloudOff, Download, FilePlus2, FolderPlus,
@@ -8,7 +10,7 @@ import {
 } from 'lucide-react'
 import { base, basename, docs, newPath, request, type Space, type User } from './api'
 import { Documents } from './documents'
-import { Alert, IconButton, InputForm, Loading, Modal, useTask } from './ui'
+import { Alert, IconButton, InputForm, Loading, Modal, Spark, useTask } from './ui'
 import { Sidebar, type Panel } from './Sidebar'
 import { History, Members, SearchFiles } from './Dialogs'
 import { Markdown } from './Markdown'
@@ -16,6 +18,8 @@ import { Boundary, UpdateNotice } from './recovery'
 
 const Editor = lazy(() => import('./Editor'))
 const Assistant = lazy(() => import('./Assistant'))
+
+const tab = segment + ' h-7 px-3 text-[13px] compact:h-10 narrow:px-2 tiny:px-1.5'
 
 type Props = {
   space: Space; user: User; spaces: Space[]; create: (name: string) => Promise<void>
@@ -44,6 +48,14 @@ export default function Workspace({ user, space, spaces, create, select, removed
   const [panel, setPanel] = useState<Panel>()
   const [left, showLeft] = useState(!compact)
   const [right, showRight] = useState(!compact && writable)
+  const navTrigger = useRef<HTMLButtonElement>(null)
+  const assistantTrigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!compact || !(left || right)) return
+    const trigger = left ? navTrigger : assistantTrigger
+    document.querySelector<HTMLElement>(left ? 'nav' : 'aside')?.focus()
+    return () => trigger.current?.focus()
+  }, [compact, left, right])
   const [preview, setPreview] = useState(!writable)
   const [uploading, setUploading] = useState(false)
   const task = useTask()
@@ -107,34 +119,39 @@ export default function Workspace({ user, space, spaces, create, select, removed
     }} />
     if (panel === 'search') return <SearchFiles {...common} open={open} />
     if (panel === 'spaces') return <Modal title={t.switchSpace} close={close} busy={task.pending}>
-      <div className="rows">{spaces.map(item => <button key={item.id} className="row" onClick={() => task.run(async () => {
+      <div className={rows}>{spaces.map(item => <button key={item.id} className={menuItem} onClick={() => task.run(async () => {
         if (item.id !== space.id) { await ensureSaved(); select(item) }
         close()
       })}>
-        <span className="fill">{item.name}</span><small>{t[item.role]}</small>{item.id === space.id && <Check />}
+        <span className="min-w-0 flex-1">{item.name}</span><small>{t[item.role]}</small>{item.id === space.id && <Check />}
       </button>)}</div>
       <Alert error={task.error} />
-      <div className="actions">
-        <button className="secondary" onClick={() => setPanel('settings')}><Settings />{t.spaceSettings}</button>
-        <button className="primary" onClick={() => setPanel('create')}><Plus />{t.newSpace}</button>
+      <div className={actions}>
+        <button className={secondary} onClick={() => setPanel('settings')}><Settings />{t.spaceSettings}</button>
+        <button className={primary} onClick={() => setPanel('create')}><Plus />{t.newSpace}</button>
       </div>
     </Modal>
     if (panel === 'create') return <Modal title={t.newSpace} close={close}>
       <InputForm label={t.spaceName} placeholder={t.spaceExample} submit={t.createSpace} action={async value => { await ensureSaved(); await create(value) }} />
     </Modal>
     if (panel === 'settings') return <Modal title={t.settings} close={close} busy={task.pending}>
-      <p className="muted">{space.name} · {t[space.role]}</p>
-      <div className="rows">
-        <button className="row" onClick={() => setPanel('members')}><Users />{t.members}</button>
-        <button className="row" onClick={() => task.run(async () => {
+      <p className={muted}>{space.name} · {t[space.role]}</p>
+      <h3 className="mt-4 mb-2 text-[14px]">{t.appearance}</h3>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+        <Appearance />
+        <LanguageSwitch />
+      </div>
+      <div className={rows}>
+        <button className={menuItem} onClick={() => setPanel('members')}><Users />{t.members}</button>
+        <button className={menuItem} onClick={() => task.run(async () => {
           await ensureSaved()
           const link = document.createElement('a')
           link.href = docs(space.id) + 'export'
           link.download = ''
           link.click()
         })}><Download />{t.exportSpace}</button>
-        {owner && <button className="row red" onClick={() => setPanel('destroy')}><Trash2 />{t.deleteSpace}</button>}
-        <button className="row" onClick={() => task.run(async () => { await ensureSaved(); await logout() })}>
+        {owner && <button className={menuItem + ' text-danger'} onClick={() => setPanel('destroy')}><Trash2 />{t.deleteSpace}</button>}
+        <button className={menuItem} onClick={() => task.run(async () => { await ensureSaved(); await logout() })}>
           <LogOut />{t.logout}<small className="truncate">{user.email}</small>
         </button>
       </div>
@@ -156,8 +173,8 @@ export default function Workspace({ user, space, spaces, create, select, removed
     </Modal>
     if (panel === 'discard' && file) return <Modal title={t.discardTitle} close={close}>
       <p>{t.discardNote}</p>
-      <div className="actions"><button className="secondary" onClick={close}>{t.cancel}</button>
-        <button className="danger" onClick={() => {
+      <div className={actions}><button className={secondary} onClick={close}>{t.cancel}</button>
+        <button className={danger} onClick={() => {
           store.reset()
           close()
           if (files?.some(f => f.path === file.path)) open(file.path)
@@ -169,12 +186,12 @@ export default function Workspace({ user, space, spaces, create, select, removed
       const { entry } = panel
       const folder = entry.path + '/'
       return <Modal title={basename(entry.path)} close={close} busy={task.pending}>
-        <div className="rows">
+        <div className={rows}>
           {entry.type === 'dir' && <>
-            <button className="row" onClick={() => setPanel({ type: 'file', folder })}><FilePlus2 />{t.fileHere}</button>
-            <button className="row" onClick={() => setPanel({ type: 'dir', folder })}><FolderPlus />{t.folderHere}</button>
+            <button className={menuItem} onClick={() => setPanel({ type: 'file', folder })}><FilePlus2 />{t.fileHere}</button>
+            <button className={menuItem} onClick={() => setPanel({ type: 'dir', folder })}><FolderPlus />{t.folderHere}</button>
           </>}
-          <button className="row red" onClick={() => {
+          <button className={menuItem + ' text-danger'} onClick={() => {
             if (!confirm(t.deleteEntry(entry.path))) return
             void task.run(async () => {
               await ensureSaved()
@@ -199,70 +216,70 @@ export default function Workspace({ user, space, spaces, create, select, removed
 
   const length = file?.content.replace(/\s/g, '').length ?? 0
   const markdown = file && /\.(md|markdown)$/i.test(file.path)
-  return <main className="workspace">
-    {compact && (left || right) && <button className="scrim" aria-label={t.back} onClick={() => { hide(); showRight(false) }} />}
+  return <main className="flex h-dvh overflow-hidden bg-canvas">
+    {compact && (left || right) && <button className="fixed inset-0 z-10 rounded-none bg-veil" aria-label={t.back} onClick={() => { hide(); showRight(false) }} />}
     {left && <Sidebar {...{ files, user, space, open, hide }} active={file?.path} modal={setPanel} />}
-    <section className="document" inert={compact && (left || right)}>
-      <header className="topbar">
-        <IconButton title={left ? t.hideNav : t.showNav} onClick={() => showLeft(!left)}><Menu /></IconButton>
-        <div className="breadcrumb fill" title={file?.path ?? space.name}>
+    <section className="flex min-w-0 flex-1 flex-col overflow-hidden [container:doc_/_inline-size] [--gutter:clamp(24px,2.6vw,52px)] compact:[--gutter:clamp(18px,4vw,34px)]" inert={compact && (left || right)}>
+      <header className={topbar + ' gap-3 px-4 narrow:gap-1.5 narrow:px-2 tiny:gap-0.5 tiny:px-1'}>
+        <IconButton aria-expanded={left} ref={navTrigger} title={left ? t.hideNav : t.showNav} onClick={() => showLeft(!left)}><Menu /></IconButton>
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-muted narrow:gap-1 tiny:[&>:not(strong)]:hidden" title={file?.path ?? space.name}>
           {file?.path.includes('/') && <><span className="truncate">{file.path.slice(0, file.path.lastIndexOf('/')).replaceAll('/', '  /  ')}</span><ChevronRight /></>}
-          <strong className="truncate">{file ? basename(file.path) : space.name}</strong>
+          <strong className="max-w-3/4 shrink-0 truncate font-medium text-ink only:max-w-full tiny:max-w-full">{file ? basename(file.path) : space.name}</strong>
         </div>
         {file && writable && <>
-          <div className="saved" role="status">
-            {!dirty && <CloudCheck />}
+          <div className={'flex items-center gap-1.5 text-[12px] whitespace-nowrap narrow:hidden ' + (conflict || saveError ? 'text-danger' : 'text-muted')} role="status">
+            {!dirty && !conflict && !saveError && <CloudCheck className="text-success" />}
             {conflict ? t.conflict : saveError ? t.saveFailed : saving ? t.saving : dirty ? t.pending : t.saved}
           </div>
-          <div className="segments">
-            <button aria-pressed={!preview} onClick={() => setPreview(false)}>{t.edit}</button>
-            <button aria-pressed={preview} title={t.previewKey} onClick={() => setPreview(true)}>{t.preview}</button>
+          <div className={segments} data-view-switch>
+            <button className={tab} aria-pressed={!preview} onClick={() => setPreview(false)}>{t.edit}</button>
+            <button className={tab} aria-pressed={preview} title={t.previewKey} onClick={() => setPreview(true)}>{t.preview}</button>
           </div>
         </>}
-        {!right && writable && <IconButton title={t.openAssistant} onClick={() => showRight(true)}><img src="/spark.svg" alt="" /></IconButton>}
+        {!right && writable && <IconButton ref={assistantTrigger} title={t.openAssistant} onClick={() => showRight(true)}><Spark /></IconButton>}
       </header>
       <UpdateNotice dirty={!!dirty} save={store.save} />
-      {owner && state.proposals?.length ? <Boundary fallback={<p className="notice">{t.proposalError}</p>}>
+      {owner && state.proposals?.length ? <Boundary fallback={<p className={notice}>{t.proposalError}</p>}>
         <ProposalNotice id={space.id} proposals={state.proposals} refresh={store.refresh} />
       </Boundary> : null}
-      {online === false && <div className="notice"><CloudOff />{t.syncOffline}</div>}
-      {error && <div className="notice"><Alert error={error} /><IconButton title={t.retry} onClick={store.refresh}><RefreshCw /></IconButton></div>}
-      {(conflict || saveError) && <div className="notice" role="alert">
-        <span className="fill">{conflict ? t.conflictNote : errorText(saveError!, locale)}</span>
-        {!conflict && <button className="link" onClick={store.save}>{t.retry}</button>}
-        <button className="link" onClick={() => setPanel('copy')}>{t.saveAs}</button>
-        <button className="link red" onClick={() => setPanel('discard')}>{t.discard}</button>
+      {online === false && <div className={notice}><CloudOff />{t.syncOffline}</div>}
+      {error && <div className={notice}><Alert error={error} /><IconButton title={t.retry} onClick={store.refresh}><RefreshCw /></IconButton></div>}
+      {(conflict || saveError) && <div className={notice} role="alert">
+        <span className="min-w-0 flex-1">{conflict ? t.conflictNote : errorText(saveError!, locale)}</span>
+        {!conflict && <button className={link} onClick={store.save}>{t.retry}</button>}
+        <button className={link} onClick={() => setPanel('copy')}>{t.saveAs}</button>
+        <button className="compact:min-h-10 text-danger hover:underline"  onClick={() => setPanel('discard')}>{t.discard}</button>
       </div>}
-      {!files || loading ? <Loading /> : !file ? <div className="center empty">
-        <img src="/paper.webp" alt="" />
-        <h1>{files.some(f => f.type === 'file') ? t.openFile : t.empty}</h1>
-        <p>{writable ? t.start : t.readOnlyNote}</p>
-        {writable && <button className="primary" onClick={() => setPanel({ type: 'file', folder: '' })}><Plus />{t.newFile}</button>}
-        {compact && <button className="link" onClick={() => showLeft(true)}>{t.openFiles}</button>}
+      {!files || loading ? <Loading /> : !file ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto p-5 text-center">
+        <FilePlus2 className="size-10 stroke-1 text-brand" />
+        <h1 className="text-[24px]">{files.some(f => f.type === 'file') ? t.openFile : t.empty}</h1>
+        <p className={muted}>{writable ? t.start : t.readOnlyNote}</p>
+        {writable && <button className={primary} onClick={() => setPanel({ type: 'file', folder: '' })}><Plus />{t.newFile}</button>}
+        {compact && <button className={link} onClick={() => showLeft(true)}>{t.openFiles}</button>}
       </div> : <>
-        {writable && <div className="editor-wrap" hidden={preview}>
+        {writable && <div className="flex min-h-0 min-w-0 flex-1 flex-col" hidden={preview}>
           <Boundary fallback={<>
-            <p className="notice">{t.editorFallback}</p>
-            <textarea className="plain-editor" aria-label={t.body} value={file.content} onChange={event => store.edit(event.target.value)} />
+            <p className={notice}>{t.editorFallback}</p>
+            <textarea className="flex-1 resize-none px-(--gutter) py-6 text-[16px] leading-[1.9]" aria-label={t.body} value={file.content} onChange={event => store.edit(event.target.value)} />
           </>}>
             <Suspense fallback={<Loading />}><Editor key={file.path} file={file} id={space.id} edit={store.edit} uploading={setUploading} /></Suspense>
           </Boundary>
         </div>}
-        {preview && <div className="preview" key={file.path}>
-          {!file.content ? <p className="hint">{t.emptyFile}</p> : markdown ? <Markdown content={file.content} path={file.path} open={open} /> : <pre>{file.content}</pre>}
+        {preview && <div className="preview min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain" key={file.path}>
+          {!file.content ? <p className={hint}>{t.emptyFile}</p> : markdown ? <Markdown content={file.content} path={file.path} open={open} /> : <pre>{file.content}</pre>}
         </div>}
-        <footer>
-          <span>{markdown ? 'Markdown' : file.path.split('.').at(-1)?.toUpperCase()}</span> · <span>{t.characters(length)}</span>
-          {!!length && <span>· {t.readTime(Math.ceil(length / 350))}</span>}
-          <span className="fill" />
-          <span className="modified">{t.lastEdit(dateTime(file.mtimeMs))}</span>
-          {writable && <span className="small-save">{conflict || saveError ? t.unsaved : saving ? t.saving : dirty ? t.pending : t.saved}</span>}
+        <footer className="flex min-h-9 flex-none items-center gap-3 border-t border-line px-5 text-[12px] text-muted tabular-nums narrow:gap-2 narrow:px-3 tiny:flex-wrap tiny:gap-1 tiny:py-1 phone:pb-[max(4px,env(safe-area-inset-bottom))]">
+          <span className="max-w-1/3 truncate">{markdown ? 'Markdown' : file.path.split('.').at(-1)?.toUpperCase()}</span> · <span>{t.characters(length)}</span>
+          {!!length && <span className="tiny:hidden">· {t.readTime(Math.ceil(length / 350))}</span>}
+          <span className="min-w-0 flex-1" />
+          <span className="narrow:hidden">{t.lastEdit(dateTime(file.mtimeMs))}</span>
+          {writable && <span className="hidden narrow:block" role="status">{conflict || saveError ? t.unsaved : saving ? t.saving : dirty ? t.pending : t.saved}</span>}
           {!writable && t.readOnly}
         </footer>
       </>}
     </section>
-    {writable && right && <aside className="assistant">
-      <Boundary fallback={<div className="hint">{t.assistantError}<button className="link" onClick={() => showRight(false)}>{t.closeAssistant}</button></div>}>
+    {writable && right && <aside tabIndex={-1} aria-label={t.assistant} className="flex w-[clamp(318px,29vw,480px)] min-w-0 flex-none flex-col overflow-auto border-l border-line bg-canvas compact:fixed compact:inset-y-0 compact:right-0 compact:z-20 compact:w-[min(100vw,430px)]">
+      <Boundary fallback={<div className={hint}>{t.assistantError}<button className={link} onClick={() => showRight(false)}>{t.closeAssistant}</button></div>}>
         <Suspense fallback={<Loading />}><Assistant id={space.id} path={file?.path} revision={state.sessions}
           hide={() => showRight(false)} save={store.save} open={open} /></Suspense>
       </Boundary>

@@ -1,0 +1,18 @@
+.editor .cm-editor { height: 100%; font-size: 16px }
+.editor .cm-scroller { font-family: "SFMono-Regular", Consolas, "Liberation Mono", "PingFang SC", "Microsoft Yahei", monospace; line-height: 1.92; overflow: auto }
+.editor .cm-editor .cm-content { width: 100%; max-width: 960px; margin: 0 auto; padding: 26px var(--gutter) 25vh; caret-color: var(--accent); color: var(--ink) }
+.editor .cm-line { padding: 0 }
+.editor .cm-editor.cm-focused { outline: 0 }
+.editor .cm-selectionBackground, .editor .cm-editor.cm-focused .cm-selectionBackground { background: var(--selection) }
+.editor .cm-content .cm-placeholder { color: var(--muted) }
+.editor .cm-line.heading { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 1.12em; font-weight: 650; line-height: 1.55 }
+.editor .cm-line.heading span { text-decoration: none }
+.editor .cm-line.heading span:first-child { color: var(--accent) }
+.editor .cm-line.level-1 { font-size: 1.8em }
+.editor .cm-line.level-2 { font-size: 1.35em }
+.editor .cm-editor .cm-cursor { border-left-color: var(--ink) }
+.editor .cm-editor .cm-selectionMatch { background: var(--wash) }
+.editor .cm-editor .cm-searchMatch { background: var(--selection); outline: 1px solid var(--control) }
+.editor .cm-editor .cm-searchMatch-selected { outline: 2px solid var(--accent) }
+.editor .cm-editor .cm-panels { background: var(--surface); color: var(--ink); border-color: var(--line) }
+.editor .cm-editor :is(.cm-textfield, .cm-button) { background: var(--canvas); color: var(--ink); border-color: var(--control) }

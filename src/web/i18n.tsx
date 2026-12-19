@@ -1,3 +1,4 @@
+import { link, notice } from './classes'
 import { request, type User } from './api'
 import { errorText } from './errors'
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react'
@@ -37,8 +38,8 @@ export function I18n({ children, user }: { children: ReactNode; user?: User | nu
   }
   return <Context.Provider value={{ locale, change, pending }}>
     {children}
-    {failure && <div role="alert" className="notice language-error">{failure}
-      <button className="link" onClick={() => setFailure('')}>{messages[locale].dismiss}</button>
+    {failure && <div role="alert" className={notice + ' fixed inset-x-[5vw] top-3 z-10 mx-auto w-fit rounded-md shadow-md'}>{failure}
+      <button className={link} onClick={() => setFailure('')}>{messages[locale].dismiss}</button>
     </div>}
   </Context.Provider>
 }
@@ -65,7 +66,7 @@ export function LanguageSwitch() {
   const { t, locale, change, pending } = useI18n()
   const next = locale === 'en' ? 'zh-CN' : 'en'
   const name = next === 'en' ? messages.en.enName : messages['zh-CN'].zhName
-  return <button type="button" className="language" disabled={pending} title={t.language}
+  return <button type="button" className="min-h-9 self-center gap-1.5 rounded-md px-2 text-secondary enabled:hover:bg-hover compact:min-h-11" disabled={pending} title={t.language}
     aria-label={t.language + ' · ' + name} onClick={() => change(next)}>
     <Languages /><span lang={next}>{name}</span>
   </button>

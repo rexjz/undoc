@@ -1,3 +1,7 @@
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { tags } from '@lezer/highlight'
+import { useDarkMode } from './appearanceStore'
+import { notice } from './classes'
 import { useI18n } from './i18n'
 import { useMemo, useRef, useState, type ComponentType } from 'react'
 import CodeMirror, { Decoration, EditorState, EditorView, keymap, type ReactCodeMirrorRef } from '@uiw/react-codemirror'
@@ -32,9 +36,25 @@ function format(view: EditorView, [, , before, after = '', fallback = '']: Forma
   view.focus()
   return true
 }
+// @uiw reconfigures extensions on the existing view. Palette changes use
+// CSS variables alone, so neither typing nor switching colors rebuilds them.
+const lightTheme = EditorView.theme({}, { dark: false })
+const darkTheme = EditorView.theme({}, { dark: true })
+const highlighting = syntaxHighlighting(HighlightStyle.define([
+  { tag: [tags.heading, tags.link, tags.url, tags.processingInstruction], color: 'var(--accent)' },
+  { tag: [tags.keyword, tags.bool, tags.number, tags.atom], color: 'var(--keyword)' },
+  { tag: [tags.string, tags.monospace], color: 'var(--string)' },
+  { tag: tags.function(tags.variableName), color: 'var(--function)' },
+  { tag: [tags.comment, tags.quote, tags.meta], color: 'var(--muted)' },
+  { tag: tags.strong, fontWeight: 'bold' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: tags.link, textDecoration: 'underline' },
+]))
+
 function editorExtensions(t: ReturnType<typeof useI18n>['t'], formats: Format[], md: boolean) {
   return [
-    ...(md ? [markdown(), headings] : []),
+    ...(md ? [markdown(), headings, highlighting] : []),
     EditorState.phrases.of(t.editorPhrases),
     EditorView.lineWrapping,
     EditorView.contentAttributes.of({ 'aria-label': t.body, spellcheck: 'false', role: 'textbox', 'aria-multiline': 'true' }),
@@ -71,6 +91,7 @@ export default function Editor({ file, id, edit, uploading }: {
   file: DocumentFile; id: string; edit: (text: string) => void; uploading: (busy: boolean) => void
 }) {
   const { t } = useI18n()
+  const dark = useDarkMode()
   const ref = useRef<ReactCodeMirrorRef>(null)
   const picker = useRef<HTMLInputElement>(null)
   const task = useTask()
@@ -93,7 +114,7 @@ export default function Editor({ file, id, edit, uploading }: {
       } finally { uploading(false) }
     })
   }
-  return <div className={'writing' + (hover ? ' drag' : '')}
+  return <div className={'flex min-h-0 min-w-0 flex-1 flex-col' + (hover ? ' outline-2 outline-dashed -outline-offset-4 outline-focus' : '')}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setHover(true) } }}
     onDragLeave={() => setHover(false)}
     onDropCapture={e => {
@@ -111,7 +132,7 @@ export default function Editor({ file, id, edit, uploading }: {
         upload(e.clipboardData.files[0])
       }
     }}>
-    <div className="formatbar" role="toolbar" aria-label={t.toolbar}>
+    <div className="flex flex-none items-center gap-1 overflow-x-auto border-b border-line px-3 py-1 [scrollbar-width:none] tiny:gap-0 tiny:px-1 tiny:[&>button]:min-w-8 tiny:[&>button]:flex-1" role="toolbar" aria-label={t.toolbar}>
       {isMarkdown && formats.map(([Icon, title], i) => <IconButton key={i} title={title} onClick={() => {
         if (ref.current?.view) format(ref.current.view, formats[i])
       }}><Icon /></IconButton>)}
@@ -122,8 +143,8 @@ export default function Editor({ file, id, edit, uploading }: {
       <IconButton title={t.upload} disabled={task.pending} onClick={() => picker.current?.click()}><Paperclip /></IconButton>
       {task.pending && <small>{t.uploading}</small>}
     </div>
-    {task.error && <div className="notice"><Alert error={task.error} /><IconButton title={t.close} onClick={() => task.setError('')}><X /></IconButton></div>}
-    <CodeMirror ref={ref} value={file.content} onChange={edit} height="100%" className="editor"
+    {task.error && <div className={notice}><Alert error={task.error} /><IconButton title={t.close} onClick={() => task.setError('')}><X /></IconButton></div>}
+    <CodeMirror ref={ref} value={file.content} onChange={edit} height="100%" className="editor min-h-0 min-w-0 flex-1" theme={dark ? darkTheme : lightTheme}
       extensions={extensions} basicSetup={setup} indentWithTab={false}
       autoFocus={!file.content} placeholder={isMarkdown ? t.write : t.type} />
   </div>

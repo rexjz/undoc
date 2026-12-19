@@ -1,3 +1,5 @@
+import { center, link, muted, notice, primary } from './classes'
+import { Brand } from './ui'
 import { useI18n } from './i18n'
 import { Component, useSyncExternalStore, type ReactNode } from 'react'
 import { cache, readCache } from './api'
@@ -35,9 +37,9 @@ export function UpdateNotice({ dirty, save }: { dirty: boolean; save: () => Prom
   const { t } = useI18n()
   const visible = useSyncExternalStore(subscribe, () => failed)
   if (!visible) return null
-  return <div className="notice" role="alert">
-    <span className="fill">{t.reloadNote(dirty)}</span>
-    <button className="link" onClick={async () => { if (await save()) location.reload() }}>
+  return <div className={notice} role="alert">
+    <span className="min-w-0 flex-1">{t.reloadNote(dirty)}</span>
+    <button className={link} onClick={async () => { if (await save()) location.reload() }}>
       {dirty ? t.saveRefresh : t.refresh}
     </button>
   </div>
@@ -54,10 +56,10 @@ export class Boundary extends Component<{ children: ReactNode; fallback?: ReactN
 
 function Failed() {
   const { t } = useI18n()
-  return <main className="center">
-    <img width="40" src="/undoc.svg" alt="UnDoc" />
+  return <main className={center}>
+    <Brand />
     <h2>{t.workspaceError}</h2>
-    <p className="muted">{t.networkHelp}</p>
-    <button className="primary" onClick={() => location.reload()}>{t.refresh}</button>
+    <p className={muted}>{t.networkHelp}</p>
+    <button className={primary} onClick={() => location.reload()}>{t.refresh}</button>
   </main>
 }

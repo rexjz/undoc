@@ -1,3 +1,5 @@
+import { Appearance } from './Appearance'
+import { hint } from './classes'
 import { useI18n, LanguageSwitch } from './i18n'
 import { memo, useEffect, useMemo, useState } from 'react'
 import {
@@ -14,6 +16,8 @@ type Props = {
   files?: Entry[]; active?: string; user: User; space: Space
   modal: (panel: Panel) => void; open: (path: string) => void; hide: () => void
 }
+
+const navItem = 'flex min-h-9 items-center justify-start gap-2.5 px-2.5 text-left text-secondary hover:bg-hover compact:min-h-11'
 
 export const Sidebar = memo(function Sidebar({ files, active, user, space, modal, open, hide }: Props) {
   const { t, locale } = useI18n()
@@ -39,8 +43,10 @@ export const Sidebar = memo(function Sidebar({ files, active, user, space, modal
       const directory = type === 'dir'
       const expanded = !collapsed.has(path)
       return <div key={path}>
-        <div className={'tree-item' + (path === active ? ' active' : '')}>
-          <button style={{ paddingLeft: Math.min(depth, 5) * 17 + (directory ? 7 : 27) }} title={path}
+        <div className={'group my-px flex items-center rounded-md ' + (path === active
+          ? 'bg-wash font-semibold text-accent shadow-[inset_3px_0_var(--brand)]'
+          : 'text-secondary hover:bg-hover')}>
+          <button className="min-h-[34px] min-w-0 flex-1 justify-start text-left compact:min-h-11" style={{ paddingLeft: Math.min(depth, 5) * 17 + (directory ? 7 : 27) }} title={path}
             aria-current={path === active ? 'page' : undefined} aria-expanded={directory ? expanded : undefined}
             onClick={() => {
               if (!directory) return open(path)
@@ -49,37 +55,40 @@ export const Sidebar = memo(function Sidebar({ files, active, user, space, modal
               else next.delete(path)
               setCollapsed(next)
             }}>
-            {directory ? <>{expanded ? <ChevronDown /> : <ChevronRight />}<Folder /></> : <FileText />}
+            {directory ? <>{expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}<Folder /></> : <FileText />}
             <span className="truncate">{basename(path)}</span>
           </button>
-          {writable && <IconButton title={t.actions(path)} onClick={() => modal({ type: 'entry', entry })}><Ellipsis /></IconButton>}
+          {writable && <IconButton className="pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" title={t.actions(path)} onClick={() => modal({ type: 'entry', entry })}><Ellipsis /></IconButton>}
         </div>
         {directory && expanded && render(path + '/', depth + 1)}
       </div>
     })
   }
-  return <nav className="sidebar" aria-label={t.navigation}>
-    <header><Brand /><IconButton className="mobile" title={t.closeNav} onClick={hide}><X /></IconButton></header>
-    <button className="nav-action" onClick={() => modal('spaces')}><UserRound />
-      <strong className="truncate fill">{space.name}</strong><ChevronDown /></button>
-    <button className="nav-action search" onClick={() => modal('search')}>
-      <Search /><span className="fill">{t.search}</span><kbd>{/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd>
+  return <nav tabIndex={-1} className="flex w-[clamp(224px,17.5vw,300px)] flex-none flex-col overflow-auto border-r border-line bg-surface px-3 compact:fixed compact:inset-y-0 compact:left-0 compact:z-20 compact:w-[min(88vw,324px)]" aria-label={t.navigation}>
+    <header className="flex h-14 flex-none items-center justify-between pl-2"><Brand /><IconButton className="hidden compact:inline-flex" title={t.closeNav} onClick={hide}><X /></IconButton></header>
+    <button className={navItem} onClick={() => modal('spaces')}><UserRound />
+      <strong className="min-w-0 flex-1 truncate font-semibold text-ink">{space.name}</strong><ChevronDown /></button>
+    <button className={navItem} onClick={() => modal('search')}>
+      <Search /><span className="min-w-0 flex-1">{t.search}</span><kbd className="text-[12px] text-muted">{/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd>
     </button>
-    <button className="nav-action" onClick={() => modal('history')}><Clock3 />{t.history}</button>
-    <div className="tree-heading">
-      <span className="fill">{t.files}</span>
+    <button className={navItem} onClick={() => modal('history')}><Clock3 />{t.history}</button>
+    <div className="mt-4 flex flex-none items-center pl-2.5 text-[12px] font-semibold text-muted compact:mt-2">
+      <span className="min-w-0 flex-1">{t.files}</span>
       {writable && <>
         <IconButton title={t.newFile} onClick={() => modal({ type: 'file', folder: '' })}><FilePlus2 /></IconButton>
         <IconButton title={t.newFolder} onClick={() => modal({ type: 'dir', folder: '' })}><FolderPlus /></IconButton>
       </>}
     </div>
-    <div className="tree">
-      {!files ? <Loading /> : files.length ? render('', 0) : <p className="hint">{t.noFiles}</p>}
+    <div className="min-h-24 flex-1 overflow-auto pb-4">
+      {!files ? <Loading /> : files.length ? render('', 0) : <p className={hint}>{t.noFiles}</p>}
     </div>
-    <LanguageSwitch />
-    <button className="account" onClick={() => modal('settings')} title={t.settings}>
-      <span className="avatar">{user.email[0].toUpperCase()}</span>
-      <span className="fill truncate">{user.email}<small>{t[space.role]}</small></span><Settings />
-    </button>
+    <div className="flex flex-none flex-col gap-1 border-t border-line pt-2 pb-[max(10px,env(safe-area-inset-bottom))]">
+      <Appearance />
+      <LanguageSwitch />
+      <button className={navItem} onClick={() => modal('settings')} title={t.settings}>
+        <span className="grid size-8 flex-none place-items-center rounded-full bg-subtle font-semibold text-body">{user.email[0].toUpperCase()}</span>
+        <span className="min-w-0 flex-1 truncate">{user.email}<small className="block font-normal">{t[space.role]}</small></span><Settings />
+      </button>
+    </div>
   </nav>
 })

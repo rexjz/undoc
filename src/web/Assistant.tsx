@@ -1,3 +1,4 @@
+import { hint, link, menuItem, muted, notice, primary, rows, topbar } from './classes'
 import type { SessionLocale } from '../locale'
 import { messages } from './messages'
 import { useI18n, LanguageSwitch } from './i18n'
@@ -7,7 +8,7 @@ import { useAgentChat } from '@cloudflare/ai-chat/react'
 import { getToolName, isToolUIPart, type UIMessage } from 'ai'
 import { ArrowUp, Check, FileText, History, Pencil, Plus, Sparkle, Square, Terminal, X } from 'lucide-react'
 import { message, request } from './api'
-import { Alert, IconButton, InputForm, Loading, Modal, useTask } from './ui'
+import { Alert, IconButton, InputForm, Loading, Modal, Spark, useTask } from './ui'
 import { Markdown } from './Markdown'
 import { Boundary } from './recovery'
 
@@ -43,14 +44,14 @@ export default function Assistant(props: Props) {
     close()
   }
   return <>
-    <header className="topbar">
-      <img src="/spark.svg" alt="" /><h2 className="fill">{t.assistant}</h2>
+    <header className={topbar + ' gap-1.5 pr-3 pl-5 phone:px-2'}>
+      <Spark /><h2 className="min-w-0 flex-1 pl-1 text-[15px] tracking-tight">{t.assistant}</h2>
       <IconButton title={t.chatHistory} disabled={!sessions} onClick={() => setModal('history')}><History /></IconButton>
       <IconButton title={t.newChat} disabled={!sessions?.enabled || savingLanguage} onClick={() => setModal('new')}><Plus /></IconButton>
       <IconButton title={t.closeAssistant} onClick={props.hide}><X /></IconButton>
     </header>
-    {error && <div className="notice"><Alert error={error} /><button className="link" onClick={() => setRetry(v => v + 1)}>{t.retry}</button></div>}
-    {sessions ? <Boundary key={sessions.activeId} fallback={<div className="hint">{t.chatError}<button className="link" onClick={props.hide}>{t.closeAssistant}</button></div>}>
+    {error && <div className={notice}><Alert error={error} /><button className={link} onClick={() => setRetry(v => v + 1)}>{t.retry}</button></div>}
+    {sessions ? <Boundary key={sessions.activeId} fallback={<div className={hint}>{t.chatError}<button className={link} onClick={props.hide}>{t.closeAssistant}</button></div>}>
       <AfterCleanup>
         <Conversation {...props} policy={policy} sessionId={sessions.activeId} enabled={sessions.enabled} requireApproval={sessions.requireApproval} />
       </AfterCleanup>
@@ -60,11 +61,11 @@ export default function Assistant(props: Props) {
         action={title => switchTo({ title })} />
     </Modal>}
     {modal === 'history' && <Modal title={t.chatHistory} close={close} busy={task.pending}>
-      <p className="muted">{t.sharedChat}</p>
+      <p className={muted}>{t.sharedChat}</p>
       <Alert error={task.error} />
-      <div className="rows">{sessions?.sessions.map(s => <button key={s.id} className="row" onClick={() =>
+      <div className={rows}>{sessions?.sessions.map(s => <button key={s.id} className={menuItem} onClick={() =>
         s.id === sessions.activeId ? close() : task.run(() => switchTo({ id: s.id }))}>
-        <span className="fill">{s.title || t.defaultChat}
+        <span className="min-w-0 flex-1">{s.title || t.defaultChat}
           <small>{dateTime(s.createdAt)}{s.locale && ' · ' + language(s.locale)}</small>
         </span>
         {s.id === sessions.activeId && <Check />}
@@ -81,6 +82,9 @@ function AfterCleanup({ children }: { children: ReactNode }) {
   useEffect(() => { setReady(true) }, [])
   return ready ? <Suspense fallback={<Loading />}>{children}</Suspense> : <Loading />
 }
+
+const suggestion = 'flex w-full items-center justify-start rounded-md border border-line px-3 py-2.5 text-left text-accent hover:bg-wash compact:min-h-11'
+const output = 'my-2 max-h-[218px] overflow-auto rounded-md border border-line bg-code-bg p-3 whitespace-pre-wrap wrap-anywhere text-body'
 
 type Part = UIMessage['parts'][number]
 function Conversation({ id, path, enabled, requireApproval, save, open, policy, sessionId }: Props &
@@ -141,7 +145,7 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
     if (part.type === 'text') return <Markdown key={index} content={part.text} open={open} />
     if (part.type === 'data-undoc-apply') {
       const { status, count } = part.data as { status: string; count: number }
-      if (status === 'applied') return <p key={index} className="muted" role="status">
+      if (status === 'applied') return <p key={index} className={muted} role="status">
         {t.applied(count)}
       </p>
       return <Alert key={index}>{status === 'conflict' ? t.applyConflict
@@ -149,17 +153,17 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
     }
     if (!isToolUIPart(part)) return null
     const tool = getToolName(part)
-    if (pending && part.toolCallId === pending.toolCallId && draft) return <div className="approval" key={index}>
-      <strong>{t.waitingReview}</strong><p>{draft.summary}</p>
-      <button className="primary" onClick={() => setReview(true)}>{t.reviewChanges}</button>
+    if (pending && part.toolCallId === pending.toolCallId && draft) return <div className="my-4 border-l-2 border-accent py-1 pl-3 wrap-anywhere" key={index}>
+      <strong>{t.waitingReview}</strong><p className="mt-2 mb-4">{draft.summary}</p>
+      <button className={primary} onClick={() => setReview(true)}>{t.reviewChanges}</button>
     </div>
     const scheduled = tool === 'commit_staging' && part.state === 'output-available' &&
       (part.output as { scheduled?: boolean } | undefined)?.scheduled
-    return <details key={index} className="tool">
-      <summary><Terminal />{scheduled ? t.record : Object.hasOwn(t.tools, tool) ? t.tools[tool as keyof typeof t.tools] : tool} · {t.toolStates[part.state]}</summary>
-      <pre>{JSON.stringify(part.input, null, 2)}</pre>
+    return <details key={index} className="my-2 text-[13px] text-muted">
+      <summary className="flex cursor-pointer items-center gap-2 hover:text-ink after:text-[18px] after:content-['›'] [details[open]_&]:after:rotate-90"><Terminal />{scheduled ? t.record : Object.hasOwn(t.tools, tool) ? t.tools[tool as keyof typeof t.tools] : tool} · {t.toolStates[part.state]}</summary>
+      <pre className={output}>{JSON.stringify(part.input, null, 2)}</pre>
       {part.state === 'output-error' && <Alert error={part.errorText} />}
-      {part.state === 'output-available' && <pre>{JSON.stringify(part.output, null, 2)}</pre>}
+      {part.state === 'output-available' && <pre className={output}>{JSON.stringify(part.output, null, 2)}</pre>}
     </details>
   }
   const sessionLocale = policy === 'legacy' ? 'zh-CN' : policy ?? locale
@@ -171,51 +175,51 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
     getToolName(part) === 'commit_staging' && (part.output as { committed?: boolean })?.committed)
   const followUp = changed ? copy.checkChanges : copy.followUp
   return <>
-    <div className="messages" ref={list} onScroll={e => {
+    <div className="min-h-24 flex-1 overflow-auto overscroll-contain p-5 text-[15px] wrap-anywhere phone:p-3.5" ref={list} onScroll={e => {
       const el = e.currentTarget
       follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72
     }}>
-      {!chat.messages.length && <div className="suggestions" lang={enabled ? sessionLocale : locale}>
-        <img src="/spark.svg" alt="" />
-        <h2>{enabled ? copy.intro : t.disabled}</h2>
-        <p>{enabled ? copy.about : t.disabledHelp}</p>
+      {!chat.messages.length && <div className="mx-auto flex min-h-full max-w-[390px] flex-col items-start justify-center gap-3 pb-[6vh]" lang={enabled ? sessionLocale : locale}>
+        <Spark />
+        <h2 className="text-[20px] tracking-tight">{enabled ? copy.intro : t.disabled}</h2>
+        <p className="mb-2 text-[14px] text-muted">{enabled ? copy.about : t.disabledHelp}</p>
         {enabled && prompts.map((prompt, i) => {
           const Icon = [FileText, Pencil, Sparkle][i]
-          return <button key={prompt} onClick={() => {
+          return <button className={suggestion} key={prompt} onClick={() => {
             setText((path ? copy.quotePath(path) + '\n' : '') + prompt)
             input.current?.focus()
           }}><Icon />{prompt}</button>
         })}
       </div>}
       {chat.messages.map(msg => msg.role === 'user'
-        ? <div key={msg.id} className="question">{msg.parts.map((part, i) => part.type === 'text' && <span key={i}>{part.text}</span>)}</div>
-        : <div className="response" key={msg.id}>{msg.parts.map(partView)}</div>)}
+        ? <div key={msg.id} className="mb-[18px] ml-auto w-fit max-w-[89%] rounded-xl rounded-br-sm bg-subtle px-3.5 py-2.5 whitespace-pre-wrap text-body">{msg.parts.map((part, i) => part.type === 'text' && <span key={i}>{part.text}</span>)}</div>
+        : <div className="response mb-[22px]" key={msg.id}>{msg.parts.map(partView)}</div>)}
       {enabled && !pending && !busy && !chat.error && last?.role === 'assistant' && !text &&
-        <button className="follow-up" lang={sessionLocale} onClick={() => {
+        <button className={suggestion} lang={sessionLocale} onClick={() => {
           setText(followUp)
           input.current?.focus()
         }}><Sparkle />{copy.nextStep} · {followUp}</button>}
       {busy && !pending && <Loading text={chat.isRecovering ? t.recovering : t.processing} />}
     </div>
-    {(!connected || chat.connectionError) && <div className="notice">{t.connecting}<button className="link" onClick={() => agent.reconnect()}>{t.reconnect}</button></div>}
-    {(problem || chat.error) && <div className="notice"><Alert error={problem || message(chat.error)} />
+    {(!connected || chat.connectionError) && <div className={notice}>{t.connecting}<button className={link} onClick={() => agent.reconnect()}>{t.reconnect}</button></div>}
+    {(problem || chat.error) && <div className={notice}><Alert error={problem || message(chat.error)} />
       <IconButton title={t.dismiss} onClick={() => { setProblem(''); chat.clearError() }}><X /></IconButton></div>}
-    {!enabled && chat.messages.length > 0 && <p className="hint">{t.noModel}</p>}
-    <div className="chat-language"><span>{policy ? t.chatLanguage(language(policy)) : t.unbound}</span><LanguageSwitch /></div>
-    {enabled && !pending && <p className="apply-policy">{requireApproval
+    {!enabled && chat.messages.length > 0 && <p className={hint}>{t.noModel}</p>}
+    <div className="flex flex-none flex-wrap items-center justify-between gap-x-2 px-4 text-[12px] text-muted"><span>{policy ? t.chatLanguage(language(policy)) : t.unbound}</span><LanguageSwitch /></div>
+    {enabled && !pending && <p className="mx-4 text-[12px] text-muted">{requireApproval
       ? t.manual : t.automatic}</p>}
-    {enabled && <form className="composer" onSubmit={e => { e.preventDefault(); void send() }}>
+    {enabled && <form className="mx-3.5 mt-2.5 mb-[max(16px,env(safe-area-inset-bottom))] flex flex-none items-end gap-1.5 rounded-xl border border-control p-2 focus-within:border-focus focus-within:ring-2 focus-within:ring-wash" onSubmit={e => { e.preventDefault(); void send() }}>
       {path && <IconButton title={t.attachPath} onClick={() => {
         setText(value => value + copy.quotePath(path))
         input.current?.focus()
       }}><FileText /></IconButton>}
-      <textarea ref={input} rows={1} value={text} maxLength={16000} aria-label={t.ask}
+      <textarea className="field-sizing-content min-h-10 max-h-40 flex-1 resize-none px-1 py-2 text-[15px] leading-6 outline-none compact:text-[16px]" ref={input} rows={1} value={text} maxLength={16000} aria-label={t.ask}
         placeholder={pending ? t.reviewFirst : t.askHint} onChange={e => setText(e.target.value)}
         onKeyDown={e => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
         }} />
-      {busy && !pending ? <IconButton className="primary" title={t.stop} onClick={() => void chat.stop()}><Square fill="currentColor" /></IconButton>
-        : <IconButton type="submit" className="primary" title={t.send} disabled={!text.trim() || disabled}><ArrowUp /></IconButton>}
+      {busy && !pending ? <IconButton solid title={t.stop} onClick={() => void chat.stop()}><Square fill="currentColor" /></IconButton>
+        : <IconButton type="submit" solid title={t.send} disabled={!text.trim() || disabled}><ArrowUp /></IconButton>}
     </form>}
     {review && draft && <Suspense fallback={<Loading />}><Review {...{ id, connected, decide, ...draft }} close={() => setReview(false)} /></Suspense>}
   </>
