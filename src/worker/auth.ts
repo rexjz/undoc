@@ -1,3 +1,4 @@
+import { isLocale, type Locale } from "../locale.ts";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { HttpError, json, readJson, requireMethod } from "./http.ts";
 
@@ -6,6 +7,7 @@ const lifetime = 7 * 86400;
 export interface User {
   id: string;
   email: string;
+  profile: { locale: Locale };
 }
 
 export function normalizeEmail(raw: unknown) {
@@ -62,8 +64,22 @@ export function sessionHash(request: Request) {
 
 export async function currentUser(db: D1Database, hash: string | null) {
   if (!hash) return null;
-  return db.prepare(`SELECT id, email FROM sessions JOIN users ON user_id = id
-                     WHERE token_hash = ? AND expires_at > ?`).bind(hash, Date.now()).first<User>();
+  const row = await db.prepare(`SELECT id, email, locale FROM sessions JOIN users ON user_id = id
+                     LEFT JOIN user_profiles USING(user_id)
+                     WHERE token_hash = ? AND expires_at > ?`).bind(hash, Date.now())
+    .first<{ id: string; email: string; locale: Locale | null }>();
+  return row && { id: row.id, email: row.email, profile: { locale: row.locale ?? "zh-CN" } };
+}
+
+export async function updateProfile(request: Request, db: D1Database, user: User) {
+  requireMethod(request, "PATCH");
+  const { locale, userId } = await readJson(request);
+  if (!isLocale(locale)) throw new HttpError(400, "Invalid language");
+  // This optional precondition protects a stale tab after a different account signs in.
+  if (userId !== undefined && userId !== user.id) throw new HttpError(409, "Account changed");
+  await db.prepare(`INSERT INTO user_profiles(user_id,locale) VALUES(?,?)
+                    ON CONFLICT(user_id) DO UPDATE SET locale=excluded.locale`).bind(user.id, locale).run();
+  return json({ user: { ...user, profile: { locale } } });
 }
 
 // Enforce limits before expensive scrypt work, atomically across Worker isolates.
@@ -99,26 +115,32 @@ export async function authenticate(request: Request, db: D1Database, action: str
   }
   await throttle(db, request, email);
   let id: string;
+  let locale: Locale;
   if (action === "register") {
     const code = request.headers.get("x-undoc-registration") ?? (typeof data.registrationCode === "string" ? data.registrationCode : "");
     if (registrationCode && !timingSafeEqual(Buffer.from(digest(code)), Buffer.from(digest(registrationCode)))) {
       throw new HttpError(403, "Registration code required or invalid");
     }
+    if (data.locale !== undefined && !isLocale(data.locale)) throw new HttpError(400, "Invalid language");
+    locale = data.locale ?? "zh-CN";
     id = crypto.randomUUID();
-    const inserted = await db.prepare(`INSERT INTO users(id,email,password_hash,created_at)
-      VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id`)
-      .bind(id, email, encode(password), Date.now()).first();
-    if (!inserted) throw new HttpError(409, "Email is already registered");
+    const [inserted] = await db.batch([
+      db.prepare(`INSERT INTO users(id,email,password_hash,created_at)
+        VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id`).bind(id, email, encode(password), Date.now()),
+      db.prepare("INSERT INTO user_profiles(user_id,locale) SELECT id,? FROM users WHERE id=?").bind(locale, id),
+    ]);
+    if (!inserted.results.length) throw new HttpError(409, "Email is already registered");
   } else {
-    const row = await db.prepare("SELECT id,password_hash FROM users WHERE email = ?")
-      .bind(email).first<{ id: string; password_hash: string }>();
+    const row = await db.prepare("SELECT id,password_hash,locale FROM users LEFT JOIN user_profiles ON user_id=id WHERE email = ?")
+      .bind(email).first<{ id: string; password_hash: string; locale: Locale | null }>();
     if (!verify(password, row?.password_hash) || !row) {
       throw new HttpError(401, "Invalid email or password");
     }
     id = row.id;
+    locale = row.locale ?? "zh-CN";
   }
   const token = randomBytes(32).toString("hex");
   await db.batch([revoke, db.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)")
     .bind(digest(token), id, Date.now() + lifetime * 1000)]);
-  return json({ user: { id, email } }, 200, { "Set-Cookie": cookie(request, token) });
+  return json({ user: { id, email, profile: { locale } } }, 200, { "Set-Cookie": cookie(request, token) });
 }

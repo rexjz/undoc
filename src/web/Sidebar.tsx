@@ -1,9 +1,10 @@
+import { useI18n, LanguageSwitch } from './i18n'
 import { memo, useEffect, useMemo, useState } from 'react'
 import {
   ChevronDown, ChevronRight, Clock3, Ellipsis, FilePlus2, FileText, Folder, FolderPlus,
   Search, Settings, UserRound, X,
 } from 'lucide-react'
-import { basename, dirname, roleNames, type Entry, type Space, type User } from './api'
+import { basename, dirname, type Entry, type Space, type User } from './api'
 import { Brand, IconButton, Loading } from './ui'
 
 export type Panel = 'spaces' | 'create' | 'settings' | 'members' | 'destroy' | 'search' | 'history' |
@@ -15,6 +16,7 @@ type Props = {
 }
 
 export const Sidebar = memo(function Sidebar({ files, active, user, space, modal, open, hide }: Props) {
+  const { t, locale } = useI18n()
   const writable = space.role !== 'viewer'
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   useEffect(() => {
@@ -27,10 +29,10 @@ export const Sidebar = memo(function Sidebar({ files, active, user, space, modal
       if (!result.has(key)) result.set(key, [])
       result.get(key)!.push(file)
     }
-    const collator = new Intl.Collator('zh-CN', { numeric: true })
+    const collator = new Intl.Collator(locale, { numeric: true })
     for (const group of result.values()) group.sort((a, b) => a.type === b.type ? collator.compare(a.path, b.path) : a.type === 'dir' ? -1 : 1)
     return result
-  }, [files])
+  }, [files, locale])
   function render(folder: string, depth: number): React.ReactNode {
     return children.get(folder)?.map(entry => {
       const { path, type } = entry
@@ -50,33 +52,34 @@ export const Sidebar = memo(function Sidebar({ files, active, user, space, modal
             {directory ? <>{expanded ? <ChevronDown /> : <ChevronRight />}<Folder /></> : <FileText />}
             <span className="truncate">{basename(path)}</span>
           </button>
-          {writable && <IconButton title={path + ' 的操作'} onClick={() => modal({ type: 'entry', entry })}><Ellipsis /></IconButton>}
+          {writable && <IconButton title={t.actions(path)} onClick={() => modal({ type: 'entry', entry })}><Ellipsis /></IconButton>}
         </div>
         {directory && expanded && render(path + '/', depth + 1)}
       </div>
     })
   }
-  return <nav className="sidebar" aria-label="文件导航">
-    <header><Brand /><IconButton className="mobile" title="关闭导航" onClick={hide}><X /></IconButton></header>
+  return <nav className="sidebar" aria-label={t.navigation}>
+    <header><Brand /><IconButton className="mobile" title={t.closeNav} onClick={hide}><X /></IconButton></header>
     <button className="nav-action" onClick={() => modal('spaces')}><UserRound />
       <strong className="truncate fill">{space.name}</strong><ChevronDown /></button>
     <button className="nav-action search" onClick={() => modal('search')}>
-      <Search /><span className="fill">搜索文件</span><kbd>{/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd>
+      <Search /><span className="fill">{t.search}</span><kbd>{/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd>
     </button>
-    <button className="nav-action" onClick={() => modal('history')}><Clock3 />版本历史</button>
+    <button className="nav-action" onClick={() => modal('history')}><Clock3 />{t.history}</button>
     <div className="tree-heading">
-      <span className="fill">文件目录</span>
+      <span className="fill">{t.files}</span>
       {writable && <>
-        <IconButton title="新建文档" onClick={() => modal({ type: 'file', folder: '' })}><FilePlus2 /></IconButton>
-        <IconButton title="新建文件夹" onClick={() => modal({ type: 'dir', folder: '' })}><FolderPlus /></IconButton>
+        <IconButton title={t.newFile} onClick={() => modal({ type: 'file', folder: '' })}><FilePlus2 /></IconButton>
+        <IconButton title={t.newFolder} onClick={() => modal({ type: 'dir', folder: '' })}><FolderPlus /></IconButton>
       </>}
     </div>
     <div className="tree">
-      {!files ? <Loading /> : files.length ? render('', 0) : <p className="hint">还没有文件</p>}
+      {!files ? <Loading /> : files.length ? render('', 0) : <p className="hint">{t.noFiles}</p>}
     </div>
-    <button className="account" onClick={() => modal('settings')} title="空间与账号设置">
+    <LanguageSwitch />
+    <button className="account" onClick={() => modal('settings')} title={t.settings}>
       <span className="avatar">{user.email[0].toUpperCase()}</span>
-      <span className="fill truncate">{user.email}<small>{roleNames[space.role]}</small></span><Settings />
+      <span className="fill truncate">{user.email}<small>{t[space.role]}</small></span><Settings />
     </button>
   </nav>
 })

@@ -38,12 +38,19 @@ export type Approval = Extract<z.infer<typeof frame>, {type: 'cf_agent_tool_appr
 
 // The SDK accepts complete transcripts, including tool parts, edits and new
 // system messages. Forward only a fresh user question. It loads its own history.
-export function question(body: string) {
+const submission = z.object({
+  trigger: z.literal('submit-message'), messages: z.array(z.unknown()),
+  sessionId: id.optional(),
+})
+
+export function parseSubmission(body: string) {
   try {
-    const data = JSON.parse(body)
-    if (data?.trigger !== 'submit-message' || !Array.isArray(data.messages)) return
+    const data = submission.safeParse(JSON.parse(body)).data
+    if (!data) return
     const message = prompt.safeParse(data.messages.at(-1)).data
-    if (message?.parts[0].text.trim() && !message.id.startsWith('compaction_')) return message
+    if (message?.parts[0].text.trim() && !message.id.startsWith('compaction_')) return {
+      message, sessionId: data.sessionId,
+    }
   } catch {
     return
   }

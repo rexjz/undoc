@@ -1,3 +1,4 @@
+import type { Locale } from '../../locale.ts'
 import { tool } from 'ai'
 import { z } from 'zod'
 import type { DocumentStore } from '../documents.ts'
@@ -19,11 +20,44 @@ export type Shell = (script: string, signal: AbortSignal, workspace: {
 const path = z.string().min(1).max(1024)
 const commitInput = z.object({ runId: z.string().max(256), summary: z.string().trim().min(1).max(240) })
 
+const en = {
+  automatic: 'Applied together at successful completion.',
+  manual: 'Requires later commit_staging for review.',
+  list: 'List workspace paths, including drafts. Use a directory prefix to narrow results.',
+  search: 'Find documents containing the search terms, including current drafts.',
+  read: 'Read a text file or its draft in pages of 12000 UTF-16 code units.',
+  write: 'Stage a new file or replace its entire text. ',
+  edit: 'Stage a single exact replacement. Include enough surrounding text to match uniquely. ',
+  remove: 'Stage deletion of one file. ',
+  shell: 'Run a Linux script in /workspace with no network. Use rg, jq, awk, sed, sqlite3, qjs, micropython, tcc, typst or diff. 15s limit. Only successful commands stage UTF-8 file changes. Output PDFs in /workspace produce a staged .pdf.md link. ',
+  finalize: 'Finalize this run and set its history summary. The server applies it after a successful final reply. Call once after all writes.',
+  request: 'Request human review of the entire frozen draft. Call alone, after staging is complete.',
+  denied: 'Invalid or closed run. Stage changes before requesting review.',
+}
+const descriptions = {
+  en,
+  'zh-CN': {
+    automatic: '任务成功结束时统一保存。',
+    manual: '之后需调用 commit_staging 请求审阅。',
+    list: '列出工作区路径，包括草稿。可指定目录前缀缩小范围。',
+    search: '查找包含搜索词的文档，包括当前草稿。',
+    read: '分页读取文本文件或其草稿，每页 12000 个 UTF-16 代码单元。',
+    write: '暂存新文件或替换整个文件的内容。',
+    edit: '暂存一次精确替换，包含足够的上下文以确保唯一匹配。',
+    remove: '暂存删除一个文件的操作。',
+    shell: '在无网络的 /workspace 中运行 Linux 脚本，可使用 rg、jq、awk、sed、sqlite3、qjs、micropython、tcc、typst 或 diff。限时 15 秒。仅在命令成功时暂存 UTF-8 文件改动。输出到 /workspace 的 PDF 会生成暂存的 .pdf.md 链接。',
+    finalize: '结束本轮修改并设置版本摘要。完成所有写入后调用一次，服务端会在最终回复成功结束后保存。',
+    request: '请求人工审阅全部冻结草稿。完成所有暂存后单独调用。',
+    denied: '任务无效或已结束。请求审阅前请先暂存变更。',
+  },
+} satisfies Record<Locale, typeof en>
+
 export function workspaceTools(docs: Store, draft: Draft, save: (draft: Draft) => void,
-  authorized: boolean, signal: AbortSignal, shell?: Shell) {
+  authorized: boolean, signal: AbortSignal, shell?: Shell, language: Locale = 'en') {
+  const copy = descriptions[language]
   const { runId } = draft
   const automatic = !!draft.auto && !draft.review
-  const savePolicy = automatic ? 'Applied together at successful completion.' : 'Requires later commit_staging for review.'
+  const savePolicy = automatic ? copy.automatic : copy.manual
   const assertWritable = () => {
     signal.throwIfAborted()
     if (draft.review) throw new Error('Review has already started')
@@ -51,7 +85,7 @@ export function workspaceTools(docs: Store, draft: Draft, save: (draft: Draft) =
   async function requireReview(input: z.infer<typeof commitInput>, {toolCallId}: {toolCallId: string}) {
     signal.throwIfAborted()
     if (automatic) return undefined
-    const denied = { type: 'denied', reason: 'Invalid or closed run. Stage changes before requesting review.' } as const
+    const denied = { type: 'denied', reason: copy.denied } as const
     if (input.runId !== runId || !toolCallId || toolCallId.length > 256 ||
       /[\u0000-\u001f\u007f-\u009f]/.test(input.summary)) return denied
     if (draft.review) {
@@ -73,7 +107,7 @@ export function workspaceTools(docs: Store, draft: Draft, save: (draft: Draft) =
 
   const tools = {
     list_files: tool({
-      description: 'List workspace paths, including drafts. Use a directory prefix to narrow results.',
+      description: copy.list,
       inputSchema: z.object({ prefix: z.string().max(1024).optional(), offset: z.number().int().nonnegative().optional() }),
       execute: async ({prefix = '', offset = 0}) => {
         const entries = (await workspace.list()).filter(entry => entry.path.startsWith(prefix))
@@ -81,13 +115,13 @@ export function workspaceTools(docs: Store, draft: Draft, save: (draft: Draft) =
       },
     }),
     search_docs: tool({
-      description: 'Find documents containing the search terms, including current drafts.',
+      description: copy.search,
       inputSchema: z.object({ query: z.string().min(1).max(256) }),
       execute: async ({query}) => (await docs.search(query, runId)).slice(0, 20)
         .map(({path, snippet}) => ({path, snippet: excerpt(snippet, 400)})),
     }),
     read_file: tool({
-      description: 'Read a text file or its draft in pages of 12000 UTF-16 code units.',
+      description: copy.read,
       inputSchema: z.object({ path, offset: z.number().int().nonnegative().optional() }),
       execute: async ({path, offset = 0}) => {
         const file = await workspace.read(path)
@@ -96,12 +130,12 @@ export function workspaceTools(docs: Store, draft: Draft, save: (draft: Draft) =
       },
     }),
     write_file: tool({
-      description: 'Stage a new file or replace its entire text. ' + savePolicy,
+      description: copy.write + savePolicy,
       inputSchema: z.object({ path, content: z.string().max(64000) }),
       execute: ({path, content}) => stage(path, content),
     }),
     edit_file: tool({
-      description: 'Stage a single exact replacement. Include enough surrounding text to match uniquely. ' + savePolicy,
+      description: copy.edit + savePolicy,
       inputSchema: z.object({ path, find: z.string().min(1).max(16000), replace: z.string().max(32000) }),
       execute: async ({path, find, replace}) => {
         const file = await workspace.read(path)
@@ -111,12 +145,12 @@ export function workspaceTools(docs: Store, draft: Draft, save: (draft: Draft) =
       },
     }),
     delete_file: tool({
-      description: 'Stage deletion of one file. ' + savePolicy,
+      description: copy.remove + savePolicy,
       inputSchema: z.object({ path }),
       execute: ({path}) => stage(path, null),
     }),
     ...(shell ? { run_bash: tool({
-      description: 'Run a Linux script in /workspace with no network. Use rg, jq, awk, sed, sqlite3, qjs, micropython, tcc, typst or diff. 15s limit. Only successful commands stage UTF-8 file changes. Output PDFs in /workspace produce a staged .pdf.md link. ' + savePolicy,
+      description: copy.shell + savePolicy,
       inputSchema: z.object({ script: z.string().min(1).max(16000) }),
       execute: async ({script}) => {
         assertWritable()
@@ -126,8 +160,8 @@ export function workspaceTools(docs: Store, draft: Draft, save: (draft: Draft) =
     }) } : {}),
     commit_staging: tool({
       description: automatic
-        ? 'Finalize this run and set its history summary. The server applies it after a successful final reply. Call once after all writes.'
-        : 'Request human review of the entire frozen draft. Call alone, after staging is complete.',
+        ? copy.finalize
+        : copy.request,
       inputSchema: commitInput,
       execute: async (input, {toolCallId}) => {
         signal.throwIfAborted()

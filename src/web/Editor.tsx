@@ -1,21 +1,24 @@
-import { useRef, useState, type ComponentType } from 'react'
-import CodeMirror, { Decoration, EditorView, keymap, type ReactCodeMirrorRef } from '@uiw/react-codemirror'
+import { useI18n } from './i18n'
+import { useMemo, useRef, useState, type ComponentType } from 'react'
+import CodeMirror, { Decoration, EditorState, EditorView, keymap, type ReactCodeMirrorRef } from '@uiw/react-codemirror'
 import { markdown } from '@codemirror/lang-markdown'
 import { Bold, Code, Heading2, Italic, Link2, List, ListChecks, Paperclip, Quote, X } from 'lucide-react'
 import { attachment, base, request, type DocumentFile } from './api'
 import { Alert, IconButton, useTask } from './ui'
 
 type Format = [ComponentType, string, string, string?, string?]
-const formats: Format[] = [
-  [Heading2, '二级标题', '## '],
-  [Bold, '粗体 (Ctrl/⌘ B)', '**', '**'],
-  [Italic, '斜体 (Ctrl/⌘ I)', '*', '*'],
-  [Quote, '引用', '> '],
-  [List, '项目列表', '- '],
-  [ListChecks, '待办事项', '- [ ] '],
-  [Code, '行内代码', '`', '`'],
-  [Link2, '链接', '[', '](https://)', '链接文字'],
-]
+function localizedFormats(t: ReturnType<typeof useI18n>['t']): Format[] {
+  return [
+    [Heading2, t.heading, '## '],
+    [Bold, t.bold, '**', '**'],
+    [Italic, t.italic, '*', '*'],
+    [Quote, t.quote, '> '],
+    [List, t.bullet, '- '],
+    [ListChecks, t.tasks, '- [ ] '],
+    [Code, t.code, '`', '`'],
+    [Link2, t.link, '[', '](https://)', t.linkText],
+  ]
+}
 function format(view: EditorView, [, , before, after = '', fallback = '']: Format) {
   const { from, to } = view.state.selection.main
   const start = after ? from : view.state.doc.lineAt(from).from
@@ -29,14 +32,18 @@ function format(view: EditorView, [, , before, after = '', fallback = '']: Forma
   view.focus()
   return true
 }
-const extensions = [
-  EditorView.lineWrapping,
-  EditorView.contentAttributes.of({ 'aria-label': '文档正文', spellcheck: 'false', role: 'textbox', 'aria-multiline': 'true' }),
-  keymap.of([
-    { key: 'Mod-b', run: view => format(view, formats[1]) },
-    { key: 'Mod-i', run: view => format(view, formats[2]) },
-  ]),
-]
+function editorExtensions(t: ReturnType<typeof useI18n>['t'], formats: Format[], md: boolean) {
+  return [
+    ...(md ? [markdown(), headings] : []),
+    EditorState.phrases.of(t.editorPhrases),
+    EditorView.lineWrapping,
+    EditorView.contentAttributes.of({ 'aria-label': t.body, spellcheck: 'false', role: 'textbox', 'aria-multiline': 'true' }),
+    keymap.of([
+      { key: 'Mod-b', run: view => format(view, formats[1]) },
+      { key: 'Mod-i', run: view => format(view, formats[2]) },
+    ]),
+  ]
+}
 // Keep heading markers editable, and leave fenced code alone.
 const headings = EditorView.decorations.compute(['doc'], state => {
   const lines = []
@@ -55,7 +62,6 @@ const headings = EditorView.decorations.compute(['doc'], state => {
   }
   return Decoration.set(lines)
 })
-const mdExtensions = [...extensions, markdown(), headings]
 const setup = {
   lineNumbers: false, foldGutter: false, highlightActiveLine: false,
   highlightActiveLineGutter: false, autocompletion: false, closeBrackets: false,
@@ -64,11 +70,14 @@ const setup = {
 export default function Editor({ file, id, edit, uploading }: {
   file: DocumentFile; id: string; edit: (text: string) => void; uploading: (busy: boolean) => void
 }) {
+  const { t } = useI18n()
   const ref = useRef<ReactCodeMirrorRef>(null)
   const picker = useRef<HTMLInputElement>(null)
   const task = useTask()
   const [hover, setHover] = useState(false)
   const isMarkdown = /\.(md|markdown|mdx)$/i.test(file.path)
+  const formats = useMemo(() => localizedFormats(t), [t])
+  const extensions = useMemo(() => editorExtensions(t, formats, isMarkdown), [t, formats, isMarkdown])
   function upload(file: File) {
     void task.run(async () => {
       uploading(true)
@@ -102,20 +111,20 @@ export default function Editor({ file, id, edit, uploading }: {
         upload(e.clipboardData.files[0])
       }
     }}>
-    <div className="formatbar" role="toolbar" aria-label="编辑工具">
-      {isMarkdown && formats.map(([Icon, title], i) => <IconButton key={title} title={title} onClick={() => {
+    <div className="formatbar" role="toolbar" aria-label={t.toolbar}>
+      {isMarkdown && formats.map(([Icon, title], i) => <IconButton key={i} title={title} onClick={() => {
         if (ref.current?.view) format(ref.current.view, formats[i])
       }}><Icon /></IconButton>)}
       <input type="file" hidden ref={picker} onChange={e => {
         if (e.target.files?.[0]) upload(e.target.files[0])
         e.target.value = ''
       }} />
-      <IconButton title="上传附件" disabled={task.pending} onClick={() => picker.current?.click()}><Paperclip /></IconButton>
-      {task.pending && <small>上传中…</small>}
+      <IconButton title={t.upload} disabled={task.pending} onClick={() => picker.current?.click()}><Paperclip /></IconButton>
+      {task.pending && <small>{t.uploading}</small>}
     </div>
-    {task.error && <div className="notice"><Alert>{task.error}</Alert><IconButton title="关闭" onClick={() => task.setError('')}><X /></IconButton></div>}
+    {task.error && <div className="notice"><Alert error={task.error} /><IconButton title={t.close} onClick={() => task.setError('')}><X /></IconButton></div>}
     <CodeMirror ref={ref} value={file.content} onChange={edit} height="100%" className="editor"
-      extensions={isMarkdown ? mdExtensions : extensions} basicSetup={setup} indentWithTab={false}
-      autoFocus={!file.content} placeholder={isMarkdown ? '开始写作，支持 Markdown…' : '开始输入…'} />
+      extensions={extensions} basicSetup={setup} indentWithTab={false}
+      autoFocus={!file.content} placeholder={isMarkdown ? t.write : t.type} />
   </div>
 }

@@ -186,3 +186,19 @@ footer { min-height: 46px; border-top: 1px solid var(--line); font-size: 13px; c
 .prose table { border-collapse: collapse; min-width: 100%; text-align: left }
 .prose th { background: #f5f7fb }
 .prose td, .prose th { padding: 7px 12px; border: 1px solid var(--line) }
+
+/* Interface language is independent of the active chat language. */
+.language { gap: 6px; min-height: 34px; padding: 4px 10px; font-size: 14px; color: var(--muted) }
+.language:hover { color: var(--accent); background: var(--tint) }
+.welcome .language { position: absolute; z-index: 1; right: 4vw; top: clamp(24px, 5vh, 54px); background: white }
+.sidebar .language { align-self: flex-start }
+.language-error { position: fixed; top: 12px; inset-inline: 5vw; width: fit-content; margin: auto; z-index: 10; border-radius: var(--corner); box-shadow: 0 2px 10px #17264322 }
+.chat-language { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: 12px; padding: 0 14px }
+.chat-language .language { font-size: 12px; padding-inline: 5px }
+.chat-language svg { width: 16px }
+.follow-up { background: var(--panel); text-align: left; color: var(--accent); padding: 9px 12px; font-size: 14px }
+.follow-up:hover { background: var(--tint) }
+:lang(en) .segments button:last-child { min-width: 66px }
+@media (min-width: 1001px) {
+  .sidebar ~ .assistant .language { display: none }
+}

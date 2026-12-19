@@ -1,3 +1,4 @@
+import { useI18n } from './i18n'
 import { lazy, Suspense, useState } from 'react'
 import { docs, request } from './api'
 import { Loading } from './ui'
@@ -7,11 +8,12 @@ const Review = lazy(() => import('./Review'))
 export function ProposalNotice({ id, proposals, refresh }: {
   id: string; proposals: { runId: string; path: string }[]; refresh: () => Promise<void>
 }) {
+  const { t } = useI18n()
   const [review, show] = useState('')
   const active = proposals.find(item => item.runId === review)
   return <div className="notice">
-    <label>外部草稿 ({proposals.length}) <select value="" onChange={event => show(event.target.value)}>
-      <option disabled value="">选择文件审阅</option>
+    <label>{t.external} ({proposals.length}) <select value="" onChange={event => show(event.target.value)}>
+      <option disabled value="">{t.selectDraft}</option>
       {proposals.map(({ runId, path }) => <option key={runId} value={runId}>{path}</option>)}
     </select></label>
     {active && <Suspense fallback={<Loading />}>

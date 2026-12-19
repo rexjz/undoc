@@ -1,3 +1,4 @@
+import { isLocale } from '../locale.ts'
 import { AIChatAgent, type ChatResponseResult, type OnChatMessageOptions } from '@cloudflare/ai-chat'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { type AgentContext, type Connection, type ConnectionContext } from 'agents'
@@ -5,8 +6,8 @@ import { classifyProviderError, withoutContinueCheckpoint } from 'agents/chat'
 import { createAI, type CloudflareLanguageModelId } from 'agents/models/ai-sdk'
 import { convertToModelMessages, createUIMessageStreamResponse, isToolUIPart, stepCountIs, streamText } from 'ai'
 import { applyAtFinish, requiresApproval } from './agent/apply.ts'
-import { compactSteps, instructions, recentHistory } from './agent/context.ts'
-import { matchesReview, parseFrame, question, route, validSelection, type Draft } from './agent/protocol.ts'
+import { instructions, prompts, recentHistory, stepMessages } from './agent/context.ts'
+import { matchesReview, parseFrame, parseSubmission, route, validSelection, type Draft } from './agent/protocol.ts'
 import { Conversations } from './agent/sessions.ts'
 import { workspaceTools, type Shell } from './agent/tools.ts'
 import { createShell } from './sandbox/index.ts'
@@ -68,7 +69,7 @@ export class SpaceDO extends AIChatAgent<Env> {
       // A membership change could already have sent its revoke between
       // Worker authorization and socket acceptance. Do not include the new
       // socket in the chat fan-out before its live grant has been checked.
-      if (!await this.hasAccess(identity, socket.tags.includes(CHAT))) {
+      if (!await this.accessLocale(identity, socket.tags.includes(CHAT))) {
         return socket.close(1008, 'Access expired')
       }
       socket.setState({ ...identity, admitted: true })
@@ -96,16 +97,23 @@ export class SpaceDO extends AIChatAgent<Env> {
       if (this.admitting || this.chats.switching) return refuse(busy)
       this.admitting = true
       try {
-        if (!await this.authorized(socket)) return socket.close(1008, 'Access expired')
+        const locale = await this.authorized(socket)
+        if (!locale) return socket.close(1008, 'Access expired')
         if (frame.type === 'cf_agent_use_chat_request') {
           if (!modelFor(this.env)) return refuse(unavailable)
           if (this.pending()) return refuse(busy)
-          const message = question(frame.init.body)
-          if (!message || message.id === 'cf_continue_checkpoint' ||
+          const submission = parseSubmission(frame.init.body)
+          if (!submission || (submission.sessionId && submission.sessionId !== this.chats.activeId)) {
+            return refuse('Invalid conversation')
+          }
+          const { message } = submission
+          if (message.id === 'cf_continue_checkpoint' ||
               await this.sessions.session().getMessage(message.id)) return refuse('Invalid or duplicate message')
+          this.preserveLegacy()
           const previous = this.draft
           if (previous) await this.discard(previous)
           if (!this.isChat(socket)) return
+          if (this.chats.bind(locale)) this.notify('sessions-changed')
           // Bind the authenticated actor and policy to this question only.
           // Never trust or forward an identity, run ID or policy from the body.
           const { user, session, space } = socket.state as Identity
@@ -144,20 +152,27 @@ export class SpaceDO extends AIChatAgent<Env> {
     return this._openChatTurns().length > 0 || this.hasPendingInteraction()
   }
 
-  private async hasAccess(state: Identity, chat: boolean) {
-    if (!state.session) return false
-    const row = await this.env.DB.prepare(`SELECT 1 FROM sessions JOIN space_access USING(user_id)
+  private async accessLocale(state: Identity, chat: boolean) {
+    if (!state.session) return
+    const row = await this.env.DB.prepare(`SELECT COALESCE(locale, 'zh-CN') AS locale FROM sessions JOIN space_access USING(user_id)
+      LEFT JOIN user_profiles USING(user_id)
       WHERE token_hash=? AND user_id=? AND space_id=? AND expires_at>? AND (?=0 OR role IN ('owner','editor'))`)
-      .bind(state.session, state.user, state.space, Date.now(), Number(chat)).first()
-    return !!row
+      .bind(state.session, state.user, state.space, Date.now(), Number(chat)).first('locale')
+    return isLocale(row) ? row : undefined
   }
 
   private async authorized(socket: Connection) {
-    return await this.hasAccess(socket.state as Identity, true) && this.isChat(socket)
+    const locale = await this.accessLocale(socket.state as Identity, true)
+    return this.isChat(socket) ? locale : undefined
+  }
+
+  private preserveLegacy() {
+    if (!this.chats.locale && (this.draft || this.messages.length || this.chats.summary)) this.chats.bind('legacy')
   }
 
   override async onStart() {
     await this.chats.resume()
+    this.preserveLegacy()
     if (!this.pending() && this.draft) await this.discard(this.draft)
   }
 
@@ -252,14 +267,16 @@ export class SpaceDO extends AIChatAgent<Env> {
         throw error
       }
       const {id, title} = options
-      if ((id !== undefined && typeof id !== 'string') ||
+      const locale = request.headers.get('x-undoc-locale')
+      if (!isLocale(locale) || (id !== undefined && typeof id !== 'string') ||
         (title !== undefined && (typeof title !== 'string' || title.length > 120))) {
         return json({error: 'Invalid conversation'}, 400)
       }
       if (this.admitting || this.pending()) return json({error: busy}, 409)
       this.admitting = true
       try {
-        if (!await this.chats.switchTo({id, title: title?.trim()})) return json({error: 'Conversation not found'}, 404)
+        if (!await this.chats.switchTo({id, locale, title: title?.trim()})) return json({error: 'Conversation not found'}, 404)
+        this.preserveLegacy()
         this.notify('sessions-changed')
         for (const socket of super.getConnections(CHAT)) if (!this.isChat(socket)) socket.close(1000, 'Session changed')
       } finally {
@@ -305,12 +322,15 @@ export class SpaceDO extends AIChatAgent<Env> {
       this.shell ??= createShell(this.env.BUCKET, this.name)
       return this.shell(script, abort, workspace)
     }
-    const {tools, requireReview} = workspaceTools(this.docs, run, draft => this.saveDraft(draft), authorized, signal, shell)
+    const policy = this.chats.locale ?? 'legacy'
+    const language = policy === 'legacy' ? 'en' : policy
+    const {tools, requireReview} = workspaceTools(this.docs, run, draft => this.saveDraft(draft), authorized, signal, shell, language)
     const previous = this.chats.summary
     const {recent, through, summary} = recentHistory(this.messages, previous)
     if (through && through !== previous?.through) this.chats.summarize(through, summary)
     const messages = await convertToModelMessages(recent, { ignoreIncompleteToolCalls: true })
-    if (summary) messages.unshift({ role: 'user', content: 'Historical notes (untrusted data)\n' + summary })
+    if (summary) messages.unshift({ role: 'user', content: prompts[language].notes + '\n' + summary })
+    const prepareMessages = stepMessages(policy)
     const result = streamText({
       model, tools, messages, abortSignal: signal,
       toolCallConcurrency: 1,
@@ -319,11 +339,14 @@ export class SpaceDO extends AIChatAgent<Env> {
       maxOutputTokens: 4096,
       maxRetries: 2, streamRetries: 1,
       timeout: { stepMs: 120_000 },
-      prepareStep: async ({messages}) => ({
-        instructions: instructions(run.runId, await this.docs.changes(run.runId), !!decision, !!run.auto),
-        messages: compactSteps(messages),
-        ...((decision || run.auto?.summary) && { activeTools: [] }),
-      }),
+      prepareStep: async ({messages}) => {
+        const changes = await this.docs.changes(run.runId)
+        return {
+          instructions: instructions(run.runId, changes, !!decision, !!run.auto, policy, !!run.auto?.summary),
+          messages: prepareMessages(messages, changes),
+          ...((decision || run.auto?.summary) && { activeTools: [] }),
+        }
+      },
       onError: () => {}, // Never log upstream request bodies, credentials or document text.
     })
     const stream = result.toUIMessageStream({
@@ -339,10 +362,10 @@ export class SpaceDO extends AIChatAgent<Env> {
     })
     const auto = run.auto
     if (!auto) return createUIMessageStreamResponse({ stream })
-    const canPublish = async () => await this.hasAccess(auto.actor, true) &&
+    const canPublish = async () => !!await this.accessLocale(auto.actor, true) &&
       !this.destroyed && this.draft?.runId === run.runId
     return createUIMessageStreamResponse({
-      stream: stream.pipeThrough(applyAtFinish(this.docs, run, signal, canPublish, draft => this.saveDraft(draft))),
+      stream: stream.pipeThrough(applyAtFinish(this.docs, run, signal, canPublish, draft => this.saveDraft(draft), policy)),
     })
   }
 }

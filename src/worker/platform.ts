@@ -1,5 +1,5 @@
 import type { Env } from "./env.ts";
-import { authenticate, currentUser, sessionHash } from "./auth.ts";
+import { authenticate, currentUser, sessionHash, updateProfile } from "./auth.ts";
 import { deleteSpace, type SendToSpace } from "./cleanup.ts";
 import { spaces, members, roleFor, type Role } from "./spaces.ts";
 import { download, upload } from "./assets.ts";
@@ -56,6 +56,7 @@ async function route(request: Request, env: Env, send: SendToSpace, url: URL) {
     return json({ user });
   }
   if (!session || !user) throw new HttpError(401, "Sign in required");
+  if (pathname === "/api/profile") return updateProfile(request, env.DB, user);
   if (pathname === "/api/spaces") return spaces(request, env.DB, user);
   const match = /^\/(api\/spaces|agents\/space-do)\/([^/]+)(\/.*)?$/.exec(pathname);
   if (!match || !uuid.test(match[2])) throw new HttpError(404, "Unknown endpoint");
@@ -74,7 +75,9 @@ async function route(request: Request, env: Env, send: SendToSpace, url: URL) {
   if (chat || path.startsWith("/docs/")) {
     if (path === "/docs/ws" && !websocket) throw new HttpError(426, "WebSocket required");
     if (websocket) await trackSocket(env.DB, id, session, role);
-    return send(id, trustedRequest(request, id, user.id, role, session, !chat && websocket));
+    const trusted = trustedRequest(request, id, user.id, role, session, !chat && websocket);
+    if (chat && path === "/sessions") trusted.headers.set("x-undoc-locale", user.profile.locale);
+    return send(id, trusted);
   }
   if (path === "/members") {
     if (request.method !== "GET" && role !== "owner") throw new HttpError(403, "Owner access required");

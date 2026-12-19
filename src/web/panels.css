@@ -67,6 +67,7 @@ dialog .rows { max-height: 55dvh; overflow: auto; overscroll-behavior: contain; 
   .breadcrumb strong { max-width: 100% }
   .preview .prose h1 { font-size: 1.8em }
   .formatbar { padding: 5px 8px; gap: 2px }
+  footer { flex-wrap: wrap; padding-block: 5px; gap: 4px }
 }
 @media (max-width: 1000px) {
   .mobile { display: inline-flex }
@@ -81,9 +82,9 @@ dialog .rows { max-height: 55dvh; overflow: auto; overscroll-behavior: contain; 
   .welcome { grid-template-columns: 1fr; align-content: center; padding: 104px 0 44px; background: linear-gradient(155deg, #eef4ff, white 39%) }
   .welcome .brand { top: 30px; left: 7vw; font-size: 25px }
   .welcome .brand img { width: 26px; height: 28px }
-  .welcome-art { background: transparent; position: absolute; top: 8px; right: 0; width: 160px; padding: 0 }
-  .welcome-art img { width: 100% }
-  .welcome-art h2, .welcome-art p { display: none }
+  .welcome-art { display: none }
+  .welcome .language { right: 7vw; top: 28px; border: 1px solid var(--line) }
+  dialog .primary, dialog .secondary, dialog .danger { white-space: normal; max-width: 100% }
   .welcome-area { padding: 0 7vw }
   .welcome-area h1 { font-size: 28px }
   .welcome-area form { margin-top: 26px; gap: 18px }

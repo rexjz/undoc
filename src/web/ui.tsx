@@ -1,3 +1,5 @@
+import { errorText } from './errors'
+import { useI18n } from './i18n'
 import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { LoaderCircle, X } from 'lucide-react'
 import { message } from './api'
@@ -10,11 +12,14 @@ export function IconButton({ title, className = '', ...props }: ComponentProps<'
   return <button type="button" className={'icon ' + className} title={title} aria-label={title} {...props} />
 }
 
-export function Loading({ text = '加载中…' }: { text?: string }) {
-  return <div className="loading" role="status"><LoaderCircle className="spin" />{text}</div>
+export function Loading({ text }: { text?: string }) {
+  const { t } = useI18n()
+  return <div className="loading" role="status"><LoaderCircle className="spin" />{text ?? t.loading}</div>
 }
 
-export function Alert({ children }: { children: ReactNode }) {
+export function Alert({ children, error }: { children?: ReactNode, error?: string }) {
+  const { locale } = useI18n()
+  if (error) children = errorText(error, locale)
   return children ? <p className="error" role="alert">{children}</p> : null
 }
 
@@ -37,6 +42,7 @@ export function useTask() {
 export function Modal({ title, children, close, wide = false, busy = false }: {
   title: string; children: ReactNode; close: () => void; wide?: boolean; busy?: boolean
 }) {
+  const { t } = useI18n()
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
   useEffect(() => {
@@ -49,7 +55,7 @@ export function Modal({ title, children, close, wide = false, busy = false }: {
     onCancel={event => { event.preventDefault(); if (!busy) close() }}
     onClick={event => { if (event.target === ref.current && !busy) close() }}>
     <section>
-      <header><h2 id={id}>{title}</h2><IconButton title="关闭" onClick={close} disabled={busy}><X /></IconButton></header>
+      <header><h2 id={id}>{title}</h2><IconButton title={t.close} onClick={close} disabled={busy}><X /></IconButton></header>
       {children}
     </section>
   </dialog>
@@ -59,6 +65,7 @@ export function InputForm({ label, hint, value = '', placeholder, submit, action
   label: string; hint?: ReactNode; value?: string; placeholder?: string; submit: string
   action: (value: string) => Promise<void>; danger?: boolean
 }) {
+  const { t } = useI18n()
   const task = useTask()
   return <form onSubmit={event => {
     event.preventDefault()
@@ -72,7 +79,7 @@ export function InputForm({ label, hint, value = '', placeholder, submit, action
         if (value.endsWith('/')) input.setSelectionRange(value.length, value.length)
         else input.select()
       }} /></label>
-    <Alert>{task.error}</Alert>
-    <button disabled={task.pending} className={danger ? 'danger' : 'primary'}>{task.pending ? '处理中…' : submit}</button>
+    <Alert error={task.error} />
+    <button disabled={task.pending} className={danger ? 'danger' : 'primary'}>{task.pending ? t.working : submit}</button>
   </form>
 }

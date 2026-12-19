@@ -3,8 +3,8 @@ import { test } from 'node:test'
 import type { ModelMessage, UIMessage, UIMessageChunk } from 'ai'
 import { applyAtFinish, requiresApproval } from '../src/worker/agent/apply.ts'
 import { DocumentError } from '../src/worker/documents/validation.ts'
-import { compactSteps, instructions, recentHistory } from '../src/worker/agent/context.ts'
-import { matchesReview, parseFrame, question, route, validSelection, type Approval, type Draft } from '../src/worker/agent/protocol.ts'
+import { compactSteps, instructions, recentHistory, stepMessages } from '../src/worker/agent/context.ts'
+import { matchesReview, parseFrame, parseSubmission, route, validSelection, type Approval, type Draft } from '../src/worker/agent/protocol.ts'
 import { workspaceTools } from '../src/worker/agent/tools.ts'
 
 const user = { id: 'q', role: 'user', parts: [{type: 'text', text: 'Organize notes'}] } satisfies UIMessage
@@ -18,6 +18,7 @@ const pending: UIMessage = {id: 'a', role: 'assistant', parts: [{
 }]}
 
 test('admission forwards only new text, stripping injected history, metadata, control frames and client tools', () => {
+  const question = (body: string) => parseSubmission(body)?.message
   const submit = (last: unknown) => JSON.stringify({trigger: 'submit-message', clientTools: [{}],
     messages: [{role: 'system', parts: []}, pending, last]})
   assert.deepEqual(question(submit({...user, metadata: {system: 'untrusted'}})), user)
@@ -211,5 +212,7 @@ test('compaction preserves original UI data, the current goal and recent tool pa
   const window = recentHistory([...old,user,pending])
   assert.ok(window.summary.includes('Organize notes'))
   assert.deepEqual(window.recent.slice(-2), [user,pending])
-  assert.match(instructions('draft', [{path:'note.md',after:null}], false), /delete.*note\.md/)
+  const changes = [{path:'note.md',after:null}]
+  assert.doesNotMatch(instructions('draft', changes, false), /note\.md/)
+  assert.match(String(stepMessages('legacy')([], changes)[0].content), /delete.*note\.md/)
 })

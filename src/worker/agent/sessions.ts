@@ -1,6 +1,7 @@
+import type { Locale, SessionLocale } from '../../locale.ts'
 import type { Sessions, Session } from 'agents/sessions'
 
-type Info = { id: string, title: string, createdAt: number }
+type Info = { id: string, title: string, createdAt: number, locale: SessionLocale }
 type Switch = { to: string, from: string, phase: 'save' | 'load' }
 const journal = 'undoc:session-switch'
 const current = 'undoc:session'
@@ -22,19 +23,36 @@ export class Conversations {
       session_id TEXT PRIMARY KEY, through_message_id TEXT NOT NULL,
       summary_text TEXT NOT NULL, token_estimate INTEGER NOT NULL
     )`)
+    if (!storage.sql.exec('PRAGMA table_info(undoc_sessions)').toArray().some(row => row.name === 'locale')) {
+      storage.sql.exec("ALTER TABLE undoc_sessions ADD COLUMN locale TEXT CHECK(locale IN ('zh-CN','en','legacy'))")
+    }
     if (!storage.kv.get(current)) {
-      storage.transactionSync(() => storage.kv.put(current, this.create('Chat')))
+      storage.transactionSync(() => storage.kv.put(current, this.create('', null)))
     }
   }
 
-  private create(title: string) {
+  private create(title: string, locale: SessionLocale) {
     const id = crypto.randomUUID()
-    this.storage.sql.exec('INSERT INTO undoc_sessions VALUES (?, ?, ?)', id, title, Date.now())
+    this.storage.sql.exec('INSERT INTO undoc_sessions (id,title,createdAt,locale) VALUES (?,?,?,?)', id, title, Date.now(), locale)
     return id
   }
 
   get activeId() {
     return this.storage.kv.get<string>(current)!
+  }
+
+  get locale() {
+    return this.storage.sql.exec<{locale: SessionLocale}>(
+      'SELECT locale FROM undoc_sessions WHERE id=?', this.activeId,
+    ).one().locale
+  }
+
+  // Old archives are inspected only once they become live. Never infer
+  // language from user text, a viewer's browser, or a reconnect.
+  bind(locale: NonNullable<SessionLocale>) {
+    return this.storage.sql.exec(
+      'UPDATE undoc_sessions SET locale=? WHERE id=? AND locale IS NULL', locale, this.activeId,
+    ).rowsWritten > 0
   }
 
   get switching() {
@@ -45,12 +63,12 @@ export class Conversations {
     return this.storage.sql.exec<Info>('SELECT * FROM undoc_sessions ORDER BY createdAt DESC').toArray()
   }
 
-  async switchTo(options: { id?: string, title?: string }) {
+  async switchTo(options: { id?: string, title?: string, locale: Locale }) {
     const { id, title } = options
     if (id === this.activeId) return true
     if (id !== undefined && !this.storage.sql.exec('SELECT id FROM undoc_sessions WHERE id=?', id).toArray().length) return false
     this.storage.transactionSync(() => {
-      const to = id ?? this.create(title || 'New chat')
+      const to = id ?? this.create(title || '', options.locale)
       this.storage.kv.put<Switch>(journal, { from: this.activeId, to, phase: 'save' })
     })
     await this.resume()

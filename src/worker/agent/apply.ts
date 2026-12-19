@@ -1,3 +1,4 @@
+import type { SessionLocale } from '../../locale.ts'
 import type { UIMessageChunk } from 'ai'
 import type { DocumentStore } from '../documents.ts'
 import { DocumentError } from '../documents/validation.ts'
@@ -24,7 +25,7 @@ type Status = 'applied' | 'conflict' | 'denied' | 'failed'
 // keeps the SDK's turn lock through the D1 recheck and the SQLite transaction.
 // Provider errors are forwarded unchanged so durable retries retain the overlay.
 export function applyAtFinish(docs: Store, run: Draft, signal: AbortSignal,
-  canPublish: () => Promise<boolean>, save: (draft: Draft) => void) {
+  canPublish: () => Promise<boolean>, save: (draft: Draft) => void, policy: SessionLocale = 'legacy') {
   const { auto, runId } = run
   if (!auto || run.review || runId.startsWith('mcp-')) throw new Error('Not an automatic chat run')
   let finish: Extract<UIMessageChunk, {type: 'finish'}> | undefined
@@ -61,7 +62,7 @@ export function applyAtFinish(docs: Store, run: Draft, signal: AbortSignal,
         const changes = await docs.changes(runId)
         const count = changes.length
         if (count) {
-          const label = count === 1 ? Array.from(changes[0].path).slice(0, 120).join('') : count + ' 个文件'
+          const label = count === 1 ? Array.from(changes[0].path).slice(0, 120).join('') : count + (policy === 'en' ? ' files' : ' 个文件')
           const status = finish.finishReason === 'stop' && !auto.failed
             ? await publish(auto.summary ?? 'AI · ' + label) : 'failed'
           if (status !== 'applied') await docs.reject(runId)

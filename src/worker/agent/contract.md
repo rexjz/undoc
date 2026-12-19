@@ -1,13 +1,14 @@
 # Space chat integration
 
-Only mount chat for owners and editors. Use `useAgent({agent:"space-do",name:spaceId})` from `agents/react` and `useAgentChat({agent,syncMessagesToServer:false})` from `@cloudflare/ai-chat/react`. Keep the default history fetch, resume and server auto-continuation. Use `sendMessage({text})`, `stop()` and the approval helper below. Client transcript replacement, clearHistory, regenerate, file parts and custom client tools are disabled. The server accepts a single new user text part up to 16,000 characters and ignores client history. To avoid sending large transcripts back with each prompt, use `prepareSendMessagesRequest: ({messages}) => ({body:{messages:messages.slice(-1)}})`.
+Only mount chat for owners and editors. Use `useAgent({agent:"space-do",name:spaceId})` from `agents/react` and `useAgentChat({agent,syncMessagesToServer:false})` from `@cloudflare/ai-chat/react`. Keep the default history fetch, resume and server auto-continuation. Use `sendMessage({text})`, `stop()` and the approval helper below. Client transcript replacement, clearHistory, regenerate, file parts and custom client tools are disabled. The server accepts a single new user text part up to 16,000 characters and ignores client history. To avoid sending large transcripts back with each prompt, use `prepareSendMessagesRequest: ({messages}) => ({body:{messages:messages.slice(-1),sessionId:activeId}})`.
 
 ## Sessions
 
 Use these endpoints under `/agents/space-do/:id` with same-origin credentials.
 
-- GET `/sessions` returns `{enabled:boolean, requireApproval:boolean, activeId:string, sessions:{id:string,title:string,createdAt:number}[]}`. If disabled, show history but disable prompting. The server requires `AI_MODEL` plus either a Workers AI binding named `AI` or an OpenAI-compatible `AI_BASE_URL` and `AI_API_KEY`. Workers AI takes precedence.
+- GET `/sessions` returns `{enabled:boolean, requireApproval:boolean, activeId:string, sessions:{id:string,title:string,createdAt:number,locale:"zh-CN"|"en"|"legacy"|null}[]}`. If disabled, show history but disable prompting. The server requires `AI_MODEL` plus either a Workers AI binding named `AI` or an OpenAI-compatible `AI_BASE_URL` and `AI_API_KEY`. Workers AI takes precedence.
 - POST `/sessions` with JSON `{title?:string}` creates and activates a session. POST `/sessions` with `{id:string}` switches. Both return the same shape as GET. Show the server error on 409 during streaming or pending review.
+- Creation snapshots the authenticated profile. An unbound default session (`null`) uses the first admitted sender's profile. Pre-upgrade histories keep their original reply policy (`legacy`). An inactive pre-upgrade row may still be null until first restored. Never infer a bound language from a connected browser. Client locale and instructions are ignored. A supplied `sessionId` must match the active session.
 - One active session per space, shared across tabs and editors. Refetch sessions on document socket `{"type":"sessions-changed"}`. Remount chat keyed by space and activeId on change.
 
 ## Automatic saves

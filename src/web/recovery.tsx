@@ -1,3 +1,4 @@
+import { useI18n } from './i18n'
 import { Component, useSyncExternalStore, type ReactNode } from 'react'
 import { cache, readCache } from './api'
 
@@ -31,12 +32,13 @@ function subscribe(fn: () => void) {
 }
 
 export function UpdateNotice({ dirty, save }: { dirty: boolean; save: () => Promise<boolean> }) {
+  const { t } = useI18n()
   const visible = useSyncExternalStore(subscribe, () => failed)
   if (!visible) return null
   return <div className="notice" role="alert">
-    <span className="fill">部分功能未能加载。{dirty ? '请保存当前文档后刷新。' : '请刷新页面以加载最新版本。'}</span>
+    <span className="fill">{t.reloadNote(dirty)}</span>
     <button className="link" onClick={async () => { if (await save()) location.reload() }}>
-      {dirty ? '保存并刷新' : '刷新页面'}
+      {dirty ? t.saveRefresh : t.refresh}
     </button>
   </div>
 }
@@ -46,11 +48,16 @@ export class Boundary extends Component<{ children: ReactNode; fallback?: ReactN
   static getDerivedStateFromError() { return { failed: true } }
   render() {
     if (!this.state.failed) return this.props.children
-    return this.props.fallback ?? <main className="center">
-      <img width="40" src="/undoc.svg" alt="UnDoc" />
-      <h2>无法加载工作区</h2>
-      <p className="muted">请检查网络连接，或刷新页面以获取最新版本。</p>
-      <button className="primary" onClick={() => location.reload()}>刷新页面</button>
-    </main>
+    return this.props.fallback ?? <Failed />
   }
+}
+
+function Failed() {
+  const { t } = useI18n()
+  return <main className="center">
+    <img width="40" src="/undoc.svg" alt="UnDoc" />
+    <h2>{t.workspaceError}</h2>
+    <p className="muted">{t.networkHelp}</p>
+    <button className="primary" onClick={() => location.reload()}>{t.refresh}</button>
+  </main>
 }

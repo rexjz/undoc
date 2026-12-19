@@ -15,6 +15,12 @@ pnpm dev
 
 打开 Wrangler 输出的本地地址。默认仅提供知识库功能，未配置邀请码时允许本地注册。若要启用本地对话，在未被 Git 跟踪的 `.dev.vars` 中设置 `AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL`。地址应指向兼容 OpenAI 的 API 根路径。生产配置优先使用 Workers AI 绑定。文档由工具按需读入模型上下文，请按数据敏感性选择推理服务。
 
+## 界面和对话语言
+
+支持简体中文和英语。登录页默认显示简中，注册新账号时会参考浏览器语言，也可手动选择。登录后可在工作区侧栏切换语言，偏好随账号保存。已有账号默认简中。
+
+新建对话使用创建者的账号语言。预建的默认对话在首次提问时确定语言。切换界面不会改变已有对话的提示、下一步建议或历史。升级前已有消息的对话继续跟随提问者的语言。详情见[语言偏好、迁移与验证](docs/i18n.md)。
+
 ## 助手保存策略
 
 空间所有者和编辑者可以使用内置助手。每轮修改先暂存，模型正常结束时由服务端复查发起人的登录状态和编辑权限，再将整批变更保存为一个版本。调用 `commit_staging` 可指定摘要，省略时自动生成。关闭网页后任务仍可继续。要取消尚未保存的修改，请在生成期间点击「停止」。执行失败、回复截断、权限失效或版本冲突时，整批变更都不会保存。
@@ -53,6 +59,8 @@ pnpm exec wrangler dev --local --port 8787 --var AI_MODEL:test --var AI_BASE_URL
 测试手动模式时，在上述 Wrangler 启动命令末尾追加 `--var AI_REQUIRE_APPROVAL:true` 并重新启动，依次执行 `node tests/acceptance/review.mjs` 和 `node tests/acceptance/review.mjs --shell`。更多测试见 [Agent 恢复测试](src/worker/agent/contract.md#local-verification) 和 [沙盒验收步骤](tests/sandbox.local.mjs)。
 
 ## 部署
+
+发布本版本前，先应用 D1 迁移 `0003_user_profiles.sql`。下方迁移命令会按顺序应用尚未执行的迁移。
 
 确认 Wrangler 当前账号、D1 数据库 `undoc` 和私有 R2 桶 `undoc-assets`。本仓库已部署过，不需要重复创建。生产部署会绑定根域名，禁用 workers.dev 和版本预览地址。预览配置使用同一个 Worker 和数据资源，已有生产部署时不要用它替换生产配置。
 

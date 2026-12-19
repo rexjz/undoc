@@ -111,7 +111,9 @@ test('SpaceDO admits only real approvals and isolates active chat from document 
     assert.equal((await api(docs + 'changes')).changes.length,0)
     assert.equal(calls.length,3)
     assert.ok(observer.frames.length > 0)
-    assert.ok(observer.frames.every(frame => JSON.stringify(frame) === '{"type":"docs-changed"}'))
+    assert.ok(observer.frames.every(frame => ['docs-changed', 'sessions-changed'].includes(frame.type) &&
+      Object.keys(frame).length === 1))
+    assert.ok(observer.frames.some(frame => frame.type === 'sessions-changed'))
     assert.equal(malicious.frames.length,0)
     const saved = await history()
     const other = await api(chat + '/sessions','POST',{title:'Second'})

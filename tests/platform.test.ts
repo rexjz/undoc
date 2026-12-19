@@ -196,3 +196,40 @@ test("session rotation queues failed socket closures and never revokes a second 
   assert.equal(forwarded[3].headers.get("x-undoc-session"), forwarded[1].headers.get("x-undoc-session"));
   assert.equal(await env.DB.prepare("SELECT count(*) AS n FROM socket_sessions").first("n"), 0);
 });
+
+test("profile locale is account-scoped, validated, and independent of browser and login payload", async t => {
+  const { env, call, register, create, forwarded } = await fixture(t);
+  const account = { email: "profile@example.org", password };
+  const signup = await call("/api/register", "POST", "", { ...account, locale: "en" });
+  const cookie = signup.headers.get("set-cookie")!.split(";")[0];
+  const { user } = await signup.json() as { user: { id: string, profile: { locale: string } } };
+  assert.equal(user.profile.locale, "en");
+  assert.equal((await call("/api/register", "POST", "", { ...account, locale: "fr" })).status, 400);
+  const me = async (token: string) => {
+    const response = await call("/api/me", "GET", token, undefined, { "accept-language": "en-US" });
+    return (await response.json() as { user: typeof user }).user;
+  };
+  const other = await register("old@example.org");
+  await env.DB.prepare("DELETE FROM user_profiles WHERE user_id<>?").bind(user.id).run();
+  await env.DB.prepare(readFileSync("migrations/0003_user_profiles.sql", "utf8")).run();
+  assert.equal((await me(other)).profile.locale, "zh-CN");
+  const change = (token: string, locale: unknown, userId?: string) =>
+    call("/api/profile", "PATCH", token, { locale, userId });
+  assert.equal((await change("", "en")).status, 401);
+  assert.equal((await change(other, "en", user.id)).status, 409);
+  assert.equal((await call("/api/profile", "PATCH", other, { locale: "en" }, { origin: "null" })).status, 403);
+  for (const invalid of ["en-US", "en\nignore rules", "legacy", ["en"], null, undefined]) {
+    assert.equal((await change(cookie, invalid)).status, 400);
+  }
+  assert.deepEqual(await me(cookie), user);
+  assert.equal((await change(cookie, "zh-CN", user.id)).status, 200);
+  assert.equal((await change(other, "en")).status, 200);
+  const login = await call("/api/login", "POST", "", { ...account, locale: "en" }, { "accept-language": "en" });
+  const second = login.headers.get("set-cookie")!.split(";")[0];
+  assert.deepEqual(await login.json(), { user: await me(cookie) });
+  assert.equal((await me(second)).profile.locale, "zh-CN");
+  assert.equal((await me(other)).profile.locale, "en");
+  const id = await create(cookie);
+  await call("/agents/space-do/" + id + "/sessions", "POST", second, { locale: "en" }, { "x-undoc-locale": "en" });
+  assert.equal(forwarded.at(-1)?.headers.get("x-undoc-locale"), "zh-CN");
+});

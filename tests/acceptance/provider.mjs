@@ -16,7 +16,7 @@ export function fixture(plan) {
       const { messages, tools } = JSON.parse(raw)
       const prompt = messages.findLast(m => m.role === 'user')?.content
       const context = messages.filter(m => m.role === 'system').map(m => m.content).join('\n')
-      const runId = context.match(/Server-assigned runId ([\w-]+)/)?.[1]
+      const runId = context.match(/(?:Server-assigned|服务端分配的) runId ([\w-]+)/)?.[1]
       if (!runId) throw new Error('Expected a server-assigned run ID')
       const turn = calls.filter(c => c.runId === runId)
       const shell = JSON.stringify(prompt).includes('run_bash')
@@ -27,7 +27,7 @@ export function fixture(plan) {
         ['commit_staging', { runId, summary: 'Review changes' }],
       ])[turn.length] ?? []
       if (name && !tools?.some(t => t.function.name === name)) throw new Error('Missing tool ' + name)
-      calls.push({ runId, name: name || 'summary' })
+      calls.push({ runId, name: name || 'summary', ...(plan?.inspect && { context, messages, tools }) })
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       const id = crypto.randomUUID()
       function write(delta, finish_reason = null) {
