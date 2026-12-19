@@ -29,7 +29,10 @@
 .prose th { background: var(--surface) }
 .prose td, .prose th { padding: 7px 12px; border: 1px solid var(--line) }
 
-.response .prose h1, .response .prose h2 { font-size: 1.17em }
+.response .prose { line-height: 1.6 }
+.response .prose :is(h1,h2,h3) { font-size: 1.12em; margin-bottom: .35em }
+.response .prose :is(ul,ol) { margin-block: .4em .6em; padding-left: 1.5em }
+.response .prose > :last-child { margin-bottom: 0 }
 @container doc (max-width: 600px) {
   .preview > :is(.prose, pre) { font-size: 16px }
 }

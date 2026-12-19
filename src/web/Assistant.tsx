@@ -2,12 +2,14 @@ import { hint, link, menuItem, muted, notice, primary, rows, topbar } from './cl
 import type { SessionLocale } from '../locale'
 import { messages } from './messages'
 import { useI18n, LanguageSwitch } from './i18n'
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAgent } from 'agents/react'
 import { useAgentChat } from '@cloudflare/ai-chat/react'
-import { getToolName, isToolUIPart, type UIMessage } from 'ai'
-import { ArrowUp, Check, FileText, History, Pencil, Plus, Sparkle, Square, Terminal, X } from 'lucide-react'
-import { message, request } from './api'
+import { getToolName, isToolUIPart } from 'ai'
+import { ArrowDown, ArrowUp, ArrowUpRight, Check, CircleCheck, CloudCheck, FileCheck, FileText, History, LoaderCircle, Pencil, Plus, Sparkle, Square, X } from 'lucide-react'
+import { chatBlocks } from './chatParts'
+import { ToolRun } from './ToolRun'
+import { basename, message, request } from './api'
 import { Alert, IconButton, InputForm, Loading, Modal, Spark, useTask } from './ui'
 import { Markdown } from './Markdown'
 import { Boundary } from './recovery'
@@ -34,7 +36,8 @@ export default function Assistant(props: Props) {
     }).catch(e => { if (!abort.signal.aborted && sequence.current === token) setError(message(e)) })
     return () => abort.abort()
   }, [url, props.revision, retry])
-  const policy = sessions?.sessions.find(s => s.id === sessions.activeId)?.locale ?? null
+  const active = sessions?.sessions.find(s => s.id === sessions.activeId)
+  const policy = active?.locale ?? null
   const close = () => { setModal(undefined); task.setError('') }
   async function switchTo(data: { id: string } | { title: string }) {
     const result = await request<Sessions>(url, 'POST', data)
@@ -44,8 +47,12 @@ export default function Assistant(props: Props) {
     close()
   }
   return <>
-    <header className={topbar + ' gap-1.5 pr-3 pl-5 phone:px-2'}>
-      <Spark /><h2 className="min-w-0 flex-1 pl-1 text-[15px] tracking-tight">{t.assistant}</h2>
+    <header className={topbar + ' gap-1 pr-2 pl-4'}>
+      <Spark />
+      <div className="min-w-0 flex-1 pl-1.5 leading-snug">
+        <h2 className="truncate text-[14px] font-semibold tracking-tight" title={active?.title}>{active?.title || t.assistant}</h2>
+        {sessions && <small className="block truncate">{policy ? t.chatLanguage(language(policy)) : t.unbound}</small>}
+      </div>
       <IconButton title={t.chatHistory} disabled={!sessions} onClick={() => setModal('history')}><History /></IconButton>
       <IconButton title={t.newChat} disabled={!sessions?.enabled || savingLanguage} onClick={() => setModal('new')}><Plus /></IconButton>
       <IconButton title={t.closeAssistant} onClick={props.hide}><X /></IconButton>
@@ -83,19 +90,20 @@ function AfterCleanup({ children }: { children: ReactNode }) {
   return ready ? <Suspense fallback={<Loading />}>{children}</Suspense> : <Loading />
 }
 
-const suggestion = 'flex w-full items-center justify-start rounded-md border border-line px-3 py-2.5 text-left text-accent hover:bg-wash compact:min-h-11'
-const output = 'my-2 max-h-[218px] overflow-auto rounded-md border border-line bg-code-bg p-3 whitespace-pre-wrap wrap-anywhere text-body'
+const suggestion = 'group flex min-h-10 w-full justify-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] text-body transition-colors hover:bg-surface hover:text-accent compact:min-h-11 [&>svg]:size-4'
+const arrow = <ArrowUpRight className="ml-auto text-muted group-hover:text-accent motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" />
 
-type Part = UIMessage['parts'][number]
 function Conversation({ id, path, enabled, requireApproval, save, open, policy, sessionId }: Props &
   { policy: SessionLocale; sessionId: string } & Pick<Sessions, 'enabled' | 'requireApproval'>) {
-  const { t, locale, language, pending: savingLanguage } = useI18n()
+  const { t, locale, pending: savingLanguage } = useI18n()
   const [text, setText] = useState('')
   const [connected, setConnected] = useState(false)
   const [review, setReview] = useState(false)
   const [sending, setSending] = useState(false)
   const [problem, setProblem] = useState('')
   const list = useRef<HTMLDivElement>(null)
+  const transcript = useRef<HTMLDivElement>(null)
+  const [away, setAway] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const follow = useRef(true)
   const agent = useAgent({ agent: 'space-do', name: id,
@@ -111,10 +119,31 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
   const pending = approval && isToolUIPart(approval) && approval.state === 'approval-requested' ? approval : null
   const draft = pending?.input as { runId: string; summary: string } | undefined
   const disabled = (!policy && savingLanguage) || !enabled || !!pending || !connected || sending
+  const blocks = useMemo(() => chatBlocks(chat.messages), [chat.messages])
+  function jumpToLatest() {
+    follow.current = true
+    setAway(false)
+    if (list.current) list.current.scrollTop = list.current.scrollHeight
+  }
   useEffect(() => {
     if (!pending) setReview(false)
-    if (list.current && follow.current) list.current.scrollTop = list.current.scrollHeight
-  }, [chat.messages, busy, pending])
+  }, [pending])
+  // Resize also covers wrapped text, images and changes in composer height.
+  // Opening tool details pauses following until the reader returns to the end.
+  useEffect(() => {
+    const el = list.current!
+    const observer = new ResizeObserver(() => {
+      if (follow.current) el.scrollTop = el.scrollHeight
+      else {
+        const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+        follow.current = distance <= 2
+        setAway(distance > 40)
+      }
+    })
+    observer.observe(el)
+    observer.observe(transcript.current!)
+    return () => observer.disconnect()
+  }, [])
   async function send() {
     if (disabled || busy || !text.trim()) return
     setProblem('')
@@ -123,7 +152,7 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
       if (!await save()) throw new Error('Save the current document before continuing.')
       const value = text.trim()
       setText('')
-      follow.current = true
+      jumpToLatest()
       await chat.sendMessage({ text: value })
     } catch (e) {
       setProblem(message(e))
@@ -141,31 +170,6 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
     }
     setReview(false)
   }
-  function partView(part: Part, index: number) {
-    if (part.type === 'text') return <Markdown key={index} content={part.text} open={open} />
-    if (part.type === 'data-undoc-apply') {
-      const { status, count } = part.data as { status: string; count: number }
-      if (status === 'applied') return <p key={index} className={muted} role="status">
-        {t.applied(count)}
-      </p>
-      return <Alert key={index}>{status === 'conflict' ? t.applyConflict
-        : status === 'denied' ? t.applyDenied : t.applyFailed}</Alert>
-    }
-    if (!isToolUIPart(part)) return null
-    const tool = getToolName(part)
-    if (pending && part.toolCallId === pending.toolCallId && draft) return <div className="my-4 border-l-2 border-accent py-1 pl-3 wrap-anywhere" key={index}>
-      <strong>{t.waitingReview}</strong><p className="mt-2 mb-4">{draft.summary}</p>
-      <button className={primary} onClick={() => setReview(true)}>{t.reviewChanges}</button>
-    </div>
-    const scheduled = tool === 'commit_staging' && part.state === 'output-available' &&
-      (part.output as { scheduled?: boolean } | undefined)?.scheduled
-    return <details key={index} className="my-2 text-[13px] text-muted">
-      <summary className="flex cursor-pointer items-center gap-2 hover:text-ink after:text-[18px] after:content-['›'] [details[open]_&]:after:rotate-90"><Terminal />{scheduled ? t.record : Object.hasOwn(t.tools, tool) ? t.tools[tool as keyof typeof t.tools] : tool} · {t.toolStates[part.state]}</summary>
-      <pre className={output}>{JSON.stringify(part.input, null, 2)}</pre>
-      {part.state === 'output-error' && <Alert error={part.errorText} />}
-      {part.state === 'output-available' && <pre className={output}>{JSON.stringify(part.output, null, 2)}</pre>}
-    </details>
-  }
   const sessionLocale = policy === 'legacy' ? 'zh-CN' : policy ?? locale
   const copy = messages[sessionLocale]
   const prompts = path ? copy.filePrompts : copy.spacePrompts
@@ -175,52 +179,84 @@ function Conversation({ id, path, enabled, requireApproval, save, open, policy, 
     getToolName(part) === 'commit_staging' && (part.output as { committed?: boolean })?.committed)
   const followUp = changed ? copy.checkChanges : copy.followUp
   return <>
-    <div className="min-h-24 flex-1 overflow-auto overscroll-contain p-5 text-[15px] wrap-anywhere phone:p-3.5" ref={list} onScroll={e => {
-      const el = e.currentTarget
-      follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72
-    }}>
-      {!chat.messages.length && <div className="mx-auto flex min-h-full max-w-[390px] flex-col items-start justify-center gap-3 pb-[6vh]" lang={enabled ? sessionLocale : locale}>
-        <Spark />
-        <h2 className="text-[20px] tracking-tight">{enabled ? copy.intro : t.disabled}</h2>
-        <p className="mb-2 text-[14px] text-muted">{enabled ? copy.about : t.disabledHelp}</p>
-        {enabled && prompts.map((prompt, i) => {
-          const Icon = [FileText, Pencil, Sparkle][i]
-          return <button className={suggestion} key={prompt} onClick={() => {
-            setText((path ? copy.quotePath(path) + '\n' : '') + prompt)
-            input.current?.focus()
-          }}><Icon />{prompt}</button>
-        })}
-      </div>}
-      {chat.messages.map(msg => msg.role === 'user'
-        ? <div key={msg.id} className="mb-[18px] ml-auto w-fit max-w-[89%] rounded-xl rounded-br-sm bg-subtle px-3.5 py-2.5 whitespace-pre-wrap text-body">{msg.parts.map((part, i) => part.type === 'text' && <span key={i}>{part.text}</span>)}</div>
-        : <div className="response mb-[22px]" key={msg.id}>{msg.parts.map(partView)}</div>)}
-      {enabled && !pending && !busy && !chat.error && last?.role === 'assistant' && !text &&
-        <button className={suggestion} lang={sessionLocale} onClick={() => {
-          setText(followUp)
-          input.current?.focus()
-        }}><Sparkle />{copy.nextStep} · {followUp}</button>}
-      {busy && !pending && <Loading text={chat.isRecovering ? t.recovering : t.processing} />}
+    <div className="relative min-h-24 flex-1">
+      <div className="h-full overflow-auto overscroll-contain wrap-anywhere" ref={list} onScroll={e => {
+        const el = e.currentTarget
+        const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+        follow.current = distance < 24
+        setAway(distance > 40)
+      }}>
+        <div ref={transcript} className="flex min-h-full flex-col gap-2.5 px-4 py-4">
+          {!chat.messages.length && <div className="mx-auto my-auto w-full max-w-[360px] py-3" lang={enabled ? sessionLocale : locale}>
+            <h2 className="text-[19px] font-semibold tracking-tight">{enabled ? copy.intro : t.disabled}</h2>
+            <p className="mt-1 mb-4 text-[13px] leading-relaxed text-muted">{enabled ? copy.about : t.disabledHelp}</p>
+            {enabled && prompts.map((prompt, i) => {
+              const Icon = [FileText, Pencil, Sparkle][i]
+              return <button className={suggestion} key={prompt} onClick={() => {
+                setText((path ? copy.quotePath(path) + '\n' : '') + prompt)
+                input.current?.focus()
+              }}><Icon className="text-accent" />{prompt}{arrow}</button>
+            })}
+          </div>}
+          {blocks.map(block => {
+            const { key } = block
+            if (block.kind === 'user') return <div key={key} className="mt-2 mb-1 ml-auto w-fit max-w-[90%] rounded-xl rounded-br-sm bg-wash px-3 py-2 whitespace-pre-wrap text-ink first:mt-0">{block.text}</div>
+            if (block.kind === 'text') return <div key={key} className="response"><Markdown content={block.text} open={open} /></div>
+            if (block.kind === 'apply') return block.status === 'applied'
+              ? <p key={key} role="status" className="flex items-start gap-1.5 text-[12px] text-success"><CircleCheck className="mt-0.5 size-4" />{t.applied(block.count)}</p>
+              : <div key={key} className="rounded-lg bg-danger-bg px-2.5 py-1 text-[13px]"><Alert>{block.status === 'conflict' ? t.applyConflict
+                : block.status === 'denied' ? t.applyDenied : t.applyFailed}</Alert></div>
+            if (block.calls[0] === pending && draft) return <div key={key} className="rounded-lg border border-line bg-surface p-3">
+              <strong className="flex items-center gap-2 text-[13px] font-semibold text-accent"><FileCheck />{t.waitingReview}</strong>
+              <p className="mt-1 mb-3">{draft.summary}</p>
+              <button className={primary + ' w-full'} onClick={() => setReview(true)}>{t.reviewChanges}</button>
+            </div>
+            return <ToolRun key={key} calls={block.calls} pause={() => { follow.current = false }} />
+          })}
+          {enabled && !pending && !busy && !chat.error && last?.role === 'assistant' && !text &&
+            <button className={suggestion + ' border border-line'} lang={sessionLocale} onClick={() => {
+              setText(followUp)
+              input.current?.focus()
+            }}><Sparkle className="text-accent" /><span><span className="sr-only">{copy.nextStep} · </span>{followUp}</span>{arrow}</button>}
+          {busy && !pending && <div role="status" className="flex items-center gap-2 text-[12px] text-muted">
+            <LoaderCircle className="size-3.5 text-accent motion-safe:animate-spin" />{chat.isRecovering ? t.recovering : t.processing}
+          </div>}
+        </div>
+      </div>
+      {away && <IconButton className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-line bg-raised shadow-sm"
+        title={t.latest} onClick={jumpToLatest}><ArrowDown /></IconButton>}
     </div>
-    {(!connected || chat.connectionError) && <div className={notice}>{t.connecting}<button className={link} onClick={() => agent.reconnect()}>{t.reconnect}</button></div>}
+    {(!connected || chat.connectionError) && <div role="status" className="flex flex-wrap items-center justify-between gap-x-2 bg-surface px-4 py-1 text-[13px] text-muted">
+      {t.connecting}<button className={link} onClick={() => agent.reconnect()}>{t.reconnect}</button></div>}
     {(problem || chat.error) && <div className={notice}><Alert error={problem || message(chat.error)} />
       <IconButton title={t.dismiss} onClick={() => { setProblem(''); chat.clearError() }}><X /></IconButton></div>}
-    {!enabled && chat.messages.length > 0 && <p className={hint}>{t.noModel}</p>}
-    <div className="flex flex-none flex-wrap items-center justify-between gap-x-2 px-4 text-[12px] text-muted"><span>{policy ? t.chatLanguage(language(policy)) : t.unbound}</span><LanguageSwitch /></div>
-    {enabled && !pending && <p className="mx-4 text-[12px] text-muted">{requireApproval
-      ? t.manual : t.automatic}</p>}
-    {enabled && <form className="mx-3.5 mt-2.5 mb-[max(16px,env(safe-area-inset-bottom))] flex flex-none items-end gap-1.5 rounded-xl border border-control p-2 focus-within:border-focus focus-within:ring-2 focus-within:ring-wash" onSubmit={e => { e.preventDefault(); void send() }}>
-      {path && <IconButton title={t.attachPath} onClick={() => {
-        setText(value => value + copy.quotePath(path))
-        input.current?.focus()
-      }}><FileText /></IconButton>}
-      <textarea className="field-sizing-content min-h-10 max-h-40 flex-1 resize-none px-1 py-2 text-[15px] leading-6 outline-none compact:text-[16px]" ref={input} rows={1} value={text} maxLength={16000} aria-label={t.ask}
-        placeholder={pending ? t.reviewFirst : t.askHint} onChange={e => setText(e.target.value)}
-        onKeyDown={e => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
-        }} />
-      {busy && !pending ? <IconButton solid title={t.stop} onClick={() => void chat.stop()}><Square fill="currentColor" /></IconButton>
-        : <IconButton type="submit" solid title={t.send} disabled={!text.trim() || disabled}><ArrowUp /></IconButton>}
-    </form>}
+    <footer className="flex-none px-3 pt-1 pb-[max(12px,env(safe-area-inset-bottom))] text-[12px] text-muted">
+      {enabled ? <>
+        <form className="rounded-xl border border-line bg-raised p-1.5 shadow-[0_2px_8px_var(--shadow)] transition-colors focus-within:border-focus focus-within:ring-2 focus-within:ring-wash" onSubmit={e => { e.preventDefault(); void send() }}>
+          <textarea className="block field-sizing-content min-h-10 max-h-40 w-full resize-none px-1.5 py-1.5 text-[14px] leading-6 text-ink outline-none compact:text-[16px]" ref={input} rows={1} value={text} maxLength={16000} aria-label={t.ask}
+            placeholder={pending ? t.reviewFirst : t.askHint} onChange={e => setText(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
+            }} />
+          <div className="flex items-center gap-1">
+            {path && <button type="button" className="min-h-8 shrink gap-1.5 px-1.5 text-secondary hover:bg-hover compact:min-h-11"
+              title={t.attachPath + ' · ' + path} aria-label={t.attachPath} onClick={() => {
+                setText(value => value + copy.quotePath(path))
+                input.current?.focus()
+              }}><FileText className="size-4" /><span className="truncate">{basename(path)}</span></button>}
+            <div className="mr-auto" />
+            <LanguageSwitch />
+            {busy && !pending ? <IconButton solid className="rounded-lg" title={t.stop} onClick={() => void chat.stop()}><Square className="size-3.5" fill="currentColor" /></IconButton>
+              : <IconButton type="submit" solid className="rounded-lg" title={t.send} disabled={!text.trim() || disabled}><ArrowUp className="size-5" /></IconButton>}
+          </div>
+        </form>
+        {!pending && <p className="mt-2 flex items-start gap-1.5 px-1 leading-4">
+          {requireApproval ? <FileCheck className="size-3.5" /> : <CloudCheck className="size-3.5" />}
+          {requireApproval ? t.manual : t.automatic}</p>}
+      </> : <div className="flex items-center justify-between gap-2">
+        {chat.messages.length > 0 && <p>{t.noModel}</p>}<LanguageSwitch />
+      </div>}
+    </footer>
     {review && draft && <Suspense fallback={<Loading />}><Review {...{ id, connected, decide, ...draft }} close={() => setReview(false)} /></Suspense>}
   </>
 }

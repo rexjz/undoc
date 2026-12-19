@@ -2,7 +2,8 @@ import { getToolName, isToolUIPart, type DynamicToolUIPart, type ToolUIPart, typ
 
 export type Call = ToolUIPart | DynamicToolUIPart
 type Block =
-  | { kind: 'user' | 'text'; key: string; text: string }
+  | { kind: 'user'; key: string; text: string }
+  | { kind: 'text'; key: string; text: string }
   | { kind: 'apply'; key: string; status: string; count: number }
   | { kind: 'tools'; key: string; calls: Call[] }
 
