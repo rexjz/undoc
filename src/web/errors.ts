@@ -72,6 +72,13 @@ export function errorText(detail: string, locale: Locale) {
     : 'Another account is signed in. Refresh the page or sign in from a private window.'
   if (detail === loginErrors.cookie) return locale === 'zh-CN' ? detail
     : 'Your credentials were verified, but your browser did not keep you signed in. Allow cookies for this site or open it in your system browser.'
+  if (detail === 'WebSocket closed mid-stream') return locale === 'en'
+    ? 'The connection was interrupted. Reconnect to check for a reply.'
+    : '连接中断，请重新连接以查看回复。'
+  const internal = /^internal error; reference = ([a-z0-9]{24})$/.exec(detail)
+  if (internal) return locale === 'en'
+    ? 'The server encountered an internal error. Please try again later. Reference ' + internal[1]
+    : '服务器内部错误，请稍后重试。参考编号 ' + internal[1]
   if (Object.hasOwn(serverErrors, detail)) return locale === 'en' ? detail : serverErrors[detail as keyof typeof serverErrors]
   if (/^HTTP \d+$/.test(detail)) return (locale === 'en' ? 'Request failed' : '无法完成请求') + ' (' + detail + ')'
   const conflict = /^(File version changed|File changed during run|Parent directory was deleted): (.+)$/.exec(detail)

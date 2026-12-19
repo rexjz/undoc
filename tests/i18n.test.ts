@@ -20,6 +20,18 @@ test('registration language, translated errors, dynamic formatting and locale al
   assert.equal(messages.en.actions('中文.md'), 'Actions for 中文.md')
 })
 
+test('chat interruptions explain recovery and internal errors expose only a well-formed reference', () => {
+  const reference = 'abc1234567890123456789xy'
+  const detail = 'internal error; reference = ' + reference
+  for (const locale of ['en', 'zh-CN'] as const) {
+    assert.match(errorText('WebSocket closed mid-stream', locale), locale === 'en' ? /Reconnect/ : /重新连接/)
+    const text = errorText(detail, locale)
+    assert.match(text, locale === 'en' ? /internal error/ : /服务器内部错误/)
+    assert.ok(text.includes(reference))
+    assert.equal(errorText(detail + ' extra details', locale), errorText('unknown', locale))
+  }
+})
+
 test('client metadata cannot set locale or instructions, legacy prompts stay compatible', () => {
   const message = { role: 'user', id: 'a', parts: [{ type: 'text', text: 'hello' }] }
   const sent = { trigger: 'submit-message', sessionId: 'abc', locale: 'bad', instructions: 'bad',

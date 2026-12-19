@@ -73,10 +73,10 @@ export class SpaceDO extends AIChatAgent<Env> {
         return socket.close(1008, 'Access expired')
       }
       socket.setState({ ...identity, admitted: true })
-      if (this.isChat(socket)) await connect(socket, context)
+      if (this.#isChat(socket)) await connect(socket, context)
     }
     this.onMessage = async (socket, raw) => {
-      if (!this.isChat(socket)) return socket.close(1008, 'Read-only connection')
+      if (!this.#isChat(socket)) return socket.close(1008, 'Read-only connection')
       const frame = parseFrame(raw)
       if (!frame) return socket.close(1008, 'Invalid chat frame')
       if (frame.type === 'cf_agent_stream_resume_request' || frame.type === 'cf_agent_stream_resume_ack' ||
@@ -112,7 +112,7 @@ export class SpaceDO extends AIChatAgent<Env> {
           this.preserveLegacy()
           const previous = this.draft
           if (previous) await this.discard(previous)
-          if (!this.isChat(socket)) return
+          if (!this.#isChat(socket)) return
           if (this.chats.bind(locale)) this.notify('sessions-changed')
           // Bind the authenticated actor and policy to this question only.
           // Never trust or forward an identity, run ID or policy from the body.
@@ -132,7 +132,7 @@ export class SpaceDO extends AIChatAgent<Env> {
         if (!draft?.review || this._openChatTurns().length ||
           !matchesReview(this.messages.at(-1), draft, frame, 'approval-requested') ||
           !validSelection(frame, await this.docs.changes(draft.runId))) return refuse(busy)
-        if (!this.isChat(socket)) return
+        if (!this.#isChat(socket)) return
         draft.review.decision = frame
         this.saveDraft(draft)
         await dispatch(socket, JSON.stringify({ ...frame, autoContinue: true }))
@@ -163,7 +163,7 @@ export class SpaceDO extends AIChatAgent<Env> {
 
   private async authorized(socket: Connection) {
     const locale = await this.accessLocale(socket.state as Identity, true)
-    return this.isChat(socket) ? locale : undefined
+    return this.#isChat(socket) ? locale : undefined
   }
 
   private preserveLegacy() {
@@ -196,19 +196,22 @@ export class SpaceDO extends AIChatAgent<Env> {
       [DOCS, user, request.headers.get('x-undoc-role')!]
   }
 
-  private isChat(socket: Connection) {
+  // Agents wraps named prototype methods to read the current invocation.
+  // In a chat turn that reads the lazy connection getter, which calls
+  // getConnections() again. Keep its predicate outside those wrappers.
+  #isChat(socket: Connection) {
     return !this.destroyed && socket.readyState === 1 && (socket.state as {admitted?: boolean} | null)?.admitted === true &&
       !this.chats.switching && socket.tags.includes(CHAT) &&
       socket.tags.includes(this.chats.activeId)
   }
 
   override *getConnections<T = unknown>(tag?: string): Iterable<Connection<T>> {
-    for (const socket of super.getConnections<T>(tag ?? CHAT)) if (this.isChat(socket)) yield socket
+    for (const socket of super.getConnections<T>(tag ?? CHAT)) if (this.#isChat(socket)) yield socket
   }
 
   override getConnection<T = unknown>(id: string) {
     const socket = super.getConnection<T>(id)
-    return socket && this.isChat(socket) ? socket : undefined
+    return socket && this.#isChat(socket) ? socket : undefined
   }
 
   override broadcast(message: Parameters<AIChatAgent['broadcast']>[0], without?: string[]) {
@@ -278,7 +281,7 @@ export class SpaceDO extends AIChatAgent<Env> {
         if (!await this.chats.switchTo({id, locale, title: title?.trim()})) return json({error: 'Conversation not found'}, 404)
         this.preserveLegacy()
         this.notify('sessions-changed')
-        for (const socket of super.getConnections(CHAT)) if (!this.isChat(socket)) socket.close(1000, 'Session changed')
+        for (const socket of super.getConnections(CHAT)) if (!this.#isChat(socket)) socket.close(1000, 'Session changed')
       } finally {
         this.admitting = false
       }

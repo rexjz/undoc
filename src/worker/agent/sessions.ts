@@ -1,3 +1,4 @@
+import { clearRecentChatTerminals } from 'agents/chat'
 import type { Locale, SessionLocale } from '../../locale.ts'
 import type { Sessions, Session } from 'agents/sessions'
 
@@ -86,6 +87,9 @@ export class Conversations {
     const archive = this.sessions.session(change.to)
     await copy(archive, live)
     this.storage.transactionSync(() => {
+      // The SDK replays the live lane's last error on reconnect. That
+      // transient notification belongs to the outgoing conversation only.
+      clearRecentChatTerminals(this.storage.kv)
       this.storage.kv.put(current, change.to)
       this.storage.kv.delete(journal)
     })

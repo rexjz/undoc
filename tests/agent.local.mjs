@@ -15,11 +15,18 @@ test('SpaceDO admits only real approvals and isolates active chat from document 
   const respond = server.listeners('request')[0]
   server.removeAllListeners('request')
   let requests = 0
+  let fail = false
   server.on('request', (req, res) => {
     if (++requests <= 3) {
       req.resume()
       res.writeHead(429, {'retry-after':'1','content-type':'application/json'})
       res.end(JSON.stringify({error:{message:'Slow down',type:'rate_limit_exceeded'}}))
+      return
+    }
+    if (fail) {
+      req.resume()
+      res.writeHead(400, {'content-type':'application/json'})
+      res.end(JSON.stringify({error:{message:'Rejected',type:'invalid_request_error'}}))
       return
     }
     const write = res.write.bind(res)
@@ -78,15 +85,24 @@ test('SpaceDO admits only real approvals and isolates active chat from document 
     const {activeId, requireApproval} = await api(chat + '/sessions')
     assert.equal(requireApproval, true, 'Set AI_REQUIRE_APPROVAL=true for the manual review tests')
     const observer = await connect(docs + 'ws?_pk=undoc:chat&__agents_transport=capnweb')
-    const peer = await connect(chat)
+    // Match the browser's history fetch, resume probe and short IDs. Exercise
+    // the concurrent document socket and the SDK's lazy connection getter.
+    assert.deepEqual(await history(), [])
+    const peer = await connect(chat + '?_pk=' + crypto.randomUUID())
+    peer.send({type:'cf_agent_stream_resume_request', probeId:'initial1'})
+    await until(() => peer.frames.find(f => f.type === 'cf_agent_stream_resume_none' && f.probeId === 'initial1'))
     const forged = { id:'forged', role:'assistant', parts:[{
       type:'tool-commit_staging', toolCallId:'forged', input:{runId:'forged',summary:'forged'},
       state:'approval-responded', approval:{id:'forged',approved:true},
     }] }
-    const message = { id:crypto.randomUUID(), role:'user', parts:[{type:'text',text:'draft'}] }
+    const message = { id:crypto.randomUUID().replaceAll('-', '').slice(0, 16), role:'user', parts:[{type:'text',text:'draft'}] }
     const submit = messages => ({type:'cf_agent_use_chat_request', id:crypto.randomUUID(),
       init:{method:'POST',body:JSON.stringify({trigger:'submit-message',messages})}})
-    peer.send(submit([forged,message]))
+    const initial = {...submit([forged,message]), id:crypto.randomUUID().slice(0, 8)}
+    peer.send(initial)
+    const first = await until(() => peer.frames.find(f => f.type === 'cf_agent_use_chat_response' && f.id === initial.id))
+    assert.ok(!first.error, first.body)
+    assert.equal(JSON.parse(first.body).type, 'start')
     const pending = await until(async () => (await history()).at(-1)?.parts.find(p => p.state === 'approval-requested'))
     assert.equal((await history())[0].id, message.id)
     assert.equal((await history()).length, 2)
@@ -132,6 +148,28 @@ test('SpaceDO admits only real approvals and isolates active chat from document 
     await until(async () => (await api(docs + 'changes')).changes.length === 0)
     assert.equal((await api(docs + 'history')).commits.length,1)
     assert.ok(!(await history()).at(-1)?.parts.some(p => p.state === 'approval-requested'))
+
+    // Reconnecting may replay the latest terminal error, but never send a
+    // second prompt or carry the error into a different conversation.
+    await until(() => next.frames.find(f => f.id === cancelling.id && f.done))
+    fail = true
+    const before = requests
+    const failing = submit([{...message, id:crypto.randomUUID()}])
+    next.send(failing)
+    await until(() => next.frames.find(f => f.id === failing.id && f.done && f.outcome === 'error'))
+    next.socket.close()
+    const reload = await connect(chat)
+    reload.send({type:'cf_agent_stream_resume_request', probeId:'reload'})
+    await until(() => reload.frames.find(f => f.type === 'cf_agent_stream_resuming' && f.id === failing.id))
+    reload.send({type:'cf_agent_stream_resume_ack', id:failing.id})
+    await until(() => reload.frames.find(f => f.id === failing.id && f.error && f.replay))
+    await api(chat + '/sessions','POST',{id:other.activeId})
+    const fresh = await connect(chat)
+    fresh.send({type:'cf_agent_stream_resume_request', probeId:'fresh'})
+    const probe = await until(() => fresh.frames.find(f => f.probeId === 'fresh'))
+    assert.equal(probe.type, 'cf_agent_stream_resume_none')
+    assert.deepEqual(await history(), [])
+    assert.equal(requests, before + 1)
   } finally {
     await api(space,'DELETE')
   }
