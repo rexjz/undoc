@@ -3,9 +3,12 @@ import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { I18n } from './src/web/i18n'
 import Workspace from './src/web/Workspace'
-import './src/web/styles.css'
-import './src/web/panels.css'
 import './switch.css'
+
+window.fetch = async url => {
+  if (!String(url).endsWith('/sessions')) throw Error('Unexpected fetch')
+  return Response.json({enabled:true, activeId:'sample', sessions:[], requireApproval:true})
+}
 
 function section(i: number) {
   return [
@@ -53,8 +56,8 @@ const now = () => performance.now()
 const q = (s: string) => document.querySelector<HTMLElement>(s)!
 const docs = [1, 10, 60].map(n => '# Sync notes · 同步记录\n\n' + Array.from({length:n}, (_,i) => section(i + 1)).join('\n'))
 const tail = '\n**Next step** · 追加一个回复片段。Check the latest `revision` before retrying.'
-const edit = () => q('.segments button:first-child').click()
-const preview = () => q('.segments button:last-child').click()
+const edit = () => q(':is(.segments,[data-view-switch]) button:first-child').click()
+const preview = () => q(':is(.segments,[data-view-switch]) button:last-child').click()
 let seq = 0
 
 window.lab = {

@@ -13,7 +13,7 @@ for (const run of runs) {
   assert.equal(run.tailBytes,base.tailBytes)
   for (const k of Object.keys(env)) assert.deepEqual(env[k],base.env[k])
   for (const row of run.records) {
-    assert.equal(row.order,env.variants[records.length%6])
+    assert.equal(row.order,env.variants[records.length%env.variants.length])
     records.push(row)
   }
   batches.push({date,offset,completed:run.records.length})
