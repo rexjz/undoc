@@ -248,7 +248,7 @@ export default function Workspace({ user, space, spaces, create, select, removed
         <span className="min-w-0 flex-1">{conflict ? t.conflictNote : errorText(saveError!, locale)}</span>
         {!conflict && <button className={link} onClick={store.save}>{t.retry}</button>}
         <button className={link} onClick={() => setPanel('copy')}>{t.saveAs}</button>
-        <button className="compact:min-h-10 text-danger hover:underline"  onClick={() => setPanel('discard')}>{t.discard}</button>
+        <button className="compact:min-h-10 text-danger hover:underline" onClick={() => setPanel('discard')}>{t.discard}</button>
       </div>}
       {!files || loading ? <Loading /> : !file ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto p-5 text-center">
         <FilePlus2 className="size-10 stroke-1 text-brand" />

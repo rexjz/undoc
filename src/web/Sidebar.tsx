@@ -85,7 +85,7 @@ export const Sidebar = memo(function Sidebar({ files, active, user, space, modal
     <div className="flex flex-none flex-col gap-1 border-t border-line pt-2 pb-[max(10px,env(safe-area-inset-bottom))]">
       <Appearance />
       <LanguageSwitch />
-      <button className={navItem} onClick={() => modal('settings')} title={t.settings}>
+      <button className={navItem} onClick={() => modal('settings')} aria-label={t.settings} title={t.settings}>
         <span className="grid size-8 flex-none place-items-center rounded-full bg-subtle font-semibold text-body">{user.email[0].toUpperCase()}</span>
         <span className="min-w-0 flex-1 truncate">{user.email}<small className="block font-normal">{t[space.role]}</small></span><Settings />
       </button>
