@@ -1,4 +1,4 @@
-import { isLocale, type Locale } from "../locale.ts";
+import { guestLocale, isLocale, type Locale } from "../locale.ts";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { HttpError, json, readJson, requireMethod } from "./http.ts";
 
@@ -122,7 +122,7 @@ export async function authenticate(request: Request, db: D1Database, action: str
       throw new HttpError(403, "Registration code required or invalid");
     }
     if (data.locale !== undefined && !isLocale(data.locale)) throw new HttpError(400, "Invalid language");
-    locale = data.locale ?? "zh-CN";
+    locale = data.locale ?? guestLocale;
     id = crypto.randomUUID();
     const [inserted] = await db.batch([
       db.prepare(`INSERT INTO users(id,email,password_hash,created_at)

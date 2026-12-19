@@ -83,7 +83,7 @@ dialog .rows { max-height: 55dvh; overflow: auto; overscroll-behavior: contain; 
   .welcome .brand { top: 30px; left: 7vw; font-size: 25px }
   .welcome .brand img { width: 26px; height: 28px }
   .welcome-art { display: none }
-  .welcome .language { right: 7vw; top: 28px; border: 1px solid var(--line) }
+  .welcome .language { right: 7vw; top: 23px }
   dialog .primary, dialog .secondary, dialog .danger { white-space: normal; max-width: 100% }
   .welcome-area { padding: 0 7vw }
   .welcome-area h1 { font-size: 28px }

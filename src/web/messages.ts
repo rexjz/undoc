@@ -273,7 +273,7 @@ const en: typeof zh = {
   hidePassword: 'Hide password',
   showPassword: 'Show password',
   invitation: 'Invitation code',
-  optionalCode: 'Optional during open registration',
+  optionalCode: 'Optional for open signup',
   wait: 'Please wait…',
   hasAccount: 'Already have an account?',
   noAccount: 'New to UnDoc?',

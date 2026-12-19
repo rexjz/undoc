@@ -197,6 +197,19 @@ test("session rotation queues failed socket closures and never revokes a second 
   assert.equal(await env.DB.prepare("SELECT count(*) AS n FROM socket_sessions").first("n"), 0);
 });
 
+test("registration defaults to English even for a Chinese browser and saves an explicit choice", async t => {
+  const { call } = await fixture(t);
+  for (const locale of [undefined, "zh-CN"] as const) {
+    const email = (locale ?? "guest") + "@example.org";
+    const signup = await call("/api/register", "POST", "", { email, password, locale }, { "accept-language": "zh-CN" });
+    assert.equal(signup.status, 200);
+    const { user } = await signup.json() as { user: { profile: { locale: string } } };
+    assert.equal(user.profile.locale, locale ?? "en");
+    const login = await call("/api/login", "POST", "", { email, password, locale: locale ? "en" : "zh-CN" });
+    assert.deepEqual(await login.json(), { user });
+  }
+});
+
 test("profile locale is account-scoped, validated, and independent of browser and login payload", async t => {
   const { env, call, register, create, forwarded } = await fixture(t);
   const account = { email: "profile@example.org", password };
@@ -212,7 +225,11 @@ test("profile locale is account-scoped, validated, and independent of browser an
   const other = await register("old@example.org");
   await env.DB.prepare("DELETE FROM user_profiles WHERE user_id<>?").bind(user.id).run();
   await env.DB.prepare(readFileSync("migrations/0003_user_profiles.sql", "utf8")).run();
-  assert.equal((await me(other)).profile.locale, "zh-CN");
+  const legacy = await me(other);
+  assert.equal(legacy.profile.locale, "zh-CN");
+  const legacyLogin = await call("/api/login", "POST", "", { email: "old@example.org", password, locale: "en" });
+  assert.deepEqual(await legacyLogin.json(), { user: legacy });
+  assert.equal(await env.DB.prepare("SELECT locale FROM user_profiles WHERE user_id=?").bind(legacy.id).first(), null);
   const change = (token: string, locale: unknown, userId?: string) =>
     call("/api/profile", "PATCH", token, { locale, userId });
   assert.equal((await change("", "en")).status, 401);

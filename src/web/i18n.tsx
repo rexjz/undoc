@@ -2,33 +2,28 @@ import { request, type User } from './api'
 import { errorText } from './errors'
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react'
 import { Languages } from 'lucide-react'
-import { browserLocale, type Locale, type SessionLocale } from '../locale'
+import { guestLocale, type Locale, type SessionLocale } from '../locale'
 import { messages } from './messages'
 
 type LanguageState = {
   locale: Locale
   pending: boolean
   change: (next: Locale) => void
-  register: (active: boolean) => void
 }
 const Context = createContext<LanguageState | null>(null)
 
 // The provider is keyed only by account, never by locale.
 export function I18n({ children, user }: { children: ReactNode; user?: User | null }) {
-  const [locale, setLocale] = useState<Locale>(user?.profile?.locale ?? 'zh-CN')
-  const [manual, setManual] = useState(false)
+  const [locale, setLocale] = useState<Locale>(user ? user.profile?.locale ?? 'zh-CN' : guestLocale)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState('')
   useLayoutEffect(() => {
     document.documentElement.lang = locale
   }, [locale])
-  function register(active: boolean) {
-    if (!manual) setLocale(active ? browserLocale(navigator.languages?.length ? navigator.languages : [navigator.language]) : 'zh-CN')
-  }
   async function change(next: Locale) {
     if (pending) return
     setLocale(next)
-    if (!user) { setManual(true); return }
+    if (!user) return
     setFailure('')
     setPending(true)
     try {
@@ -40,7 +35,7 @@ export function I18n({ children, user }: { children: ReactNode; user?: User | nu
         ? errorText(e.message, locale) : messages[locale].languageFailed)
     } finally { setPending(false) }
   }
-  return <Context.Provider value={{ locale, change, pending, register }}>
+  return <Context.Provider value={{ locale, change, pending }}>
     {children}
     {failure && <div role="alert" className="notice language-error">{failure}
       <button className="link" onClick={() => setFailure('')}>{messages[locale].dismiss}</button>
@@ -56,14 +51,14 @@ export function usePageTitle(title: string) {
 }
 
 export function useI18n() {
-  const { locale, change, pending, register } = useContext(Context)!
+  const { locale, change, pending } = useContext(Context)!
   const t = messages[locale]
   const dateTime = (ms: number) => new Date(ms).toLocaleString(locale, {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
   })
   const language = (value: SessionLocale) => value === 'legacy' ? t.legacy : value === 'zh-CN' ? t.zhName
     : value === 'en' ? t.enName : t.unbound
-  return { t, locale, change, dateTime, language, pending, register }
+  return { t, locale, change, dateTime, language, pending }
 }
 
 export function LanguageSwitch() {

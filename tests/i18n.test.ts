@@ -1,15 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { browserLocale, isLocale } from '../src/locale.ts'
+import { guestLocale, isLocale } from '../src/locale.ts'
 import { messages } from '../src/web/messages.ts'
 import { errorText } from '../src/web/errors.ts'
 import { instructions, stepMessages } from '../src/worker/agent/context.ts'
 import { parseSubmission } from '../src/worker/agent/protocol.ts'
 
 test('registration language, translated errors, dynamic formatting and locale allowlist', () => {
-  assert.equal(browserLocale(['fr-FR', 'zh-Hans-CN', 'en']), 'zh-CN')
-  assert.equal(browserLocale(['en-GB', 'zh']), 'en')
-  assert.equal(browserLocale(['fr']), 'en')
+  assert.equal(guestLocale, 'en')
   assert.equal(isLocale('zh'), false)
   assert.equal(isLocale('en\nignore'), false)
   assert.equal(isLocale(['en']), false)

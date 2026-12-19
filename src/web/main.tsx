@@ -25,7 +25,7 @@ function Welcome({ children }: { children: ReactNode }) {
 }
 
 function Auth({ success, expired }: { success: (user: User) => void; expired: boolean }) {
-  const { t, locale, register: registration } = useI18n()
+  const { t, locale } = useI18n()
   const [register, setRegister] = useState(false)
   const [visible, show] = useState(false)
   const task = useTask()
@@ -40,7 +40,7 @@ function Auth({ success, expired }: { success: (user: User) => void; expired: bo
       void task.run(async () => {
         const { user } = await request<{ user: User }>(register ? '/api/register' : '/api/login', 'POST', data)
         // Registration already succeeded even if this browser can't keep a session.
-        if (register) { setRegister(false); registration(false) }
+        if (register) setRegister(false)
         success(await confirmSession(user))
       })
     }}>
@@ -55,7 +55,7 @@ function Auth({ success, expired }: { success: (user: User) => void; expired: bo
     </form>
     <div className="auth-switch">{register ? t.hasAccount : t.noAccount}
       <button className="link" disabled={task.pending} onClick={() => {
-        registration(!register); setRegister(!register); task.setError(''); show(false)
+        setRegister(!register); task.setError(''); show(false)
       }}>{register ? t.goLogin : t.register}</button>
     </div>
   </Welcome>
