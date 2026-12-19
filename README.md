@@ -1,6 +1,6 @@
 # UnDoc
 
-个人 Markdown 知识库。登录后创建空间，在左栏管理文件，中间编辑和预览，右侧让 AI 检索、分析或提出修改。批准前可以逐个核对差异。部分批准会丢弃同批次中未选中的草稿。
+个人 Markdown 知识库。登录后创建空间，在左栏管理文件，中间编辑和预览，右侧让 AI 检索、分析或修改文档。**内置助手默认自动保存新增、修改和删除**，包括 Linux 沙盒对工作区文件的改动。可从侧栏「版本历史」恢复整个空间的先前版本。
 
 [架构设计](docs/architecture/undoc-architecture-design.md) · [会话和审批协议](src/worker/agent/contract.md) · [MCP 和定期归档](docs/extensions.md)
 
@@ -14,6 +14,12 @@ pnpm dev
 ```
 
 打开 Wrangler 输出的本地地址。默认仅提供知识库功能，未配置邀请码时允许本地注册。若要启用本地对话，在未被 Git 跟踪的 `.dev.vars` 中设置 `AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL`。地址应指向兼容 OpenAI 的 API 根路径。生产配置优先使用 Workers AI 绑定。文档由工具按需读入模型上下文，请按数据敏感性选择推理服务。
+
+## 助手保存策略
+
+空间所有者和编辑者可以使用内置助手。每轮修改先暂存，模型正常结束时由服务端复查发起人的登录状态和编辑权限，再将整批变更保存为一个版本。调用 `commit_staging` 可指定摘要，省略时自动生成。关闭网页后任务仍可继续。要取消尚未保存的修改，请在生成期间点击「停止」。执行失败、回复截断、权限失效或版本冲突时，整批变更都不会保存。
+
+如需人工审核，在本地 `.dev.vars` 设置 `AI_REQUIRE_APPROVAL=true`，或在部署配置的 `vars` 中设置 `"AI_REQUIRE_APPROVAL": "true"`。可逐个核对差异，批准选中文件会丢弃其余草稿。未设置或设为 `false` 时，新请求自动保存，已有待审草稿仍需处理。外部 MCP 默认关闭，即使启用写入也只能向空间所有者提交待审提案。
 
 ## Linux 与工具链
 
@@ -37,14 +43,14 @@ pnpm build
 node --test tests/extensions.local.mjs
 ```
 
-使用独立的本地测试数据。要测试断线与审批，在一个终端运行下列命令，另一个终端依次执行 `pnpm test:platform:local`、`node tests/acceptance/review.mjs`、`node tests/acceptance/review.mjs --shell`。测试脚本占用本地 19918 端口，提供固定的模型响应。其余组件运行真实 Worker 代码。
+使用独立的本地测试数据。在一个终端运行下列命令，另一个终端依次执行 `pnpm test:platform:local` 和 `node tests/acceptance/review.mjs --auto`，验证自动保存、沙盒写入、历史恢复、冲突、权限变更和取消。测试脚本占用本地 19918 端口，提供固定的模型响应。其余组件运行真实 Worker 代码。
 
 ```sh
 pnpm db:local
 pnpm exec wrangler dev --local --port 8787 --var AI_MODEL:test --var AI_BASE_URL:http://127.0.0.1:19918/v1 --var AI_API_KEY:fixture
 ```
 
-更多测试见 [Agent 恢复测试](src/worker/agent/contract.md#local-verification) 和 [沙盒验收步骤](tests/sandbox.local.mjs)。
+测试手动模式时，在上述 Wrangler 启动命令末尾追加 `--var AI_REQUIRE_APPROVAL:true` 并重新启动，依次执行 `node tests/acceptance/review.mjs` 和 `node tests/acceptance/review.mjs --shell`。更多测试见 [Agent 恢复测试](src/worker/agent/contract.md#local-verification) 和 [沙盒验收步骤](tests/sandbox.local.mjs)。
 
 ## 部署
 
@@ -63,7 +69,7 @@ pnpm exec wrangler deploy --config wrangler.cloud.json --dry-run
 ## 运行边界
 
 - 每个空间一个 SpaceDO，成员共享当前会话。所有者和编辑者可以发起对话，查看者只能读取已发布内容。冲突时保留正式库中的新版本。历史恢复会增加一个新版本。
-- 文本文件最大 512 KiB，附件最大 10 MiB，待审阅差异合计最大 2 MiB 或 256 个路径。导出包含已发布的文件树及文本，附件保留链接。
-- Shell 在命令成功后将文本批量写入草稿。超时 15 秒，每条输出流最多 8,000 字节。未写入文件的空目录不会从客体持久化。PDF 以私有 R2 附件和 Markdown 链接交付，拒绝链接、进程异常或清理失败可能留下附件，删除空间时会清理整个前缀。
-- 审批使用 AI SDK 7 的工具审批策略。Agents SDK 负责流式消息持久化、恢复和休眠连接。每次推理最多 12 步，每步最多 4,096 个输出 token。成本与模型、实际调用次数和 CPU 时间有关。
+- 文本文件最大 512 KiB，附件最大 10 MiB，单轮暂存差异合计最大 2 MiB 或 256 个路径。导出包含已发布的文件树及文本，附件保留链接。
+- Shell 在命令成功后批量暂存文本变更。超时 15 秒，每条输出流最多 8,000 字节。未写入文件的空目录不会从客体持久化。PDF 以私有 R2 附件和 Markdown 链接交付，取消、拒绝链接、进程异常或清理失败可能留下附件，删除空间时会清理整个前缀。
+- 手动模式使用 AI SDK 7 的工具审批策略。Agents SDK 负责流式消息持久化、恢复和休眠连接。每次推理最多 12 步，每步最多 4,096 个输出 token。成本与模型、实际调用次数和 CPU 时间有关。
 - 删除空间会立即撤销访问，后台清理可重试。定期归档与 MCP 默认禁用。跨空间长任务及独立 SandboxDO 是架构中保留的扩展方向。

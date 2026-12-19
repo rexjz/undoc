@@ -53,6 +53,13 @@ export interface Draft {
   runId: string
   questionId: string
   requestId: string
+  // Only set by the authenticated server at admission. Legacy drafts and
+  // pending manual reviews must never inherit a new deployment's default.
+  auto?: {
+    actor: { user: string, session: string, space: string }
+    summary?: string
+    failed?: boolean
+  }
   review?: {
     toolCallId: string
     summary: string

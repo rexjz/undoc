@@ -333,8 +333,8 @@ export class DocumentStore {
     ).toArray()
   }
 
-  /** Called by needsApproval before publishing a diff. The unique run ID is
-   * now bound to an immutable set of revisions, even after DO hibernation. */
+  /** Bind a run ID to immutable revisions before automatic commit or review,
+   * including across DO hibernation. */
   async freeze(runId: string): Promise<void> {
     this.storage.transactionSync(() => {
       const run = this.run(runId)
@@ -365,7 +365,7 @@ export class DocumentStore {
     this.sql.exec("UPDATE document_runs SET state='closed' WHERE run_id=?", runId)
   }
 
-  /** Trusted approval handler only. A selection accepts those paths and discards
+  /** Trusted server handlers only. A selection accepts those paths and discards
    * the rest in the same transaction, as promised by the review UI. */
   async commit(runId: string, summary: string, paths?: string[]): Promise<{ id: string; paths: string[] }> {
     text(summary, 'summary', 1024)

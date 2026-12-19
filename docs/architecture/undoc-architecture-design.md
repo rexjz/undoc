@@ -1,5 +1,7 @@
 # UnDoc (`undoc.sh`) 架构设计文档
 
+> **当前实现说明**　本文原设计中的内置 Agent 审批流程对应可选的 `AI_REQUIRE_APPROVAL=true` 模式。默认情况下，服务端在本轮正常完成后复核权限和文件版本，原子应用暂存的写入和删除，包括 `run_bash` 的变更。`commit_staging` 提供可选的历史摘要。外部 MCP 提案仍需空间所有者审批。详见[会话协议](../../src/worker/agent/contract.md)。
+
 **UnDoc**（域名 `undoc.sh`）是一款全套托管在 Cloudflare 上的个人云知识库网页应用，由标准 Markdown 编辑器与侧边栏 AI Agent 组成，核心理念是“标准 Markdown 文件树 + 按需唤起的 Linux Shell 沙盒”。
 
 系统采用极简的**“单共享 Worker + 全局 D1 + 共享 R2 + 单空间单 Durable Object（`SpaceDO`）”**架构。每个知识空间对应一个独立的 `SpaceDO`：它基于 Cloudflare Agents SDK 的薄壳基类 `AIChatAgent`（`@cloudflare/ai-chat`）与标准 **Vercel AI SDK** 运行，在同一进程与同一份本地 SQLite 内统一承载文档资产、对话历史、自研知识库上下文压缩器，以及按需唤起的 64 MiB `unkernel` 微型 Linux 沙盒——零跨 DO RPC、同库 ACID 事务、全程按需计费并在闲置或等待审批时自动休眠。
@@ -15,7 +17,7 @@ UnDoc 面向个人知识库的日常记录、归档整理、跨库检索、数�
 - **单空间单 DO 极简隔离**：每个知识空间独立绑定一个 `SpaceDO`，独享 128 MiB 内存与最高 10 GB 本地 SQLite。多用户、多空间天然水平隔离；空间内部零跨 DO RPC，文件读写、草稿合并与对话记录全部在进程内直调。
 - **轻量可控的 Agent 大脑 + 自研上下文压缩**：直接以 `AIChatAgent` 处理通信、落盘与恢复，将多步工具循环、模型路由与针对知识库定制的上下文压缩器 100% 留在业务代码中，无黑盒框架锁定。
 - **关网页不断连、崩溃可续跑**：流式 chunk 实时缓冲落盘到 `SpaceDO` SQLite，浏览器关闭不取消服务端 Turn；重连自动补帧，遇节点驱逐或上游 429/5xx 限流时由 `runFiber()` 保留已生成内容并退避续跑。
-- **先草稿后审阅，等待期间零算力成本**：Agent 写操作默认落入 `staging_files` 覆盖层，合并正式库前通过 `needsApproval` 挂起等待人类审阅 Diff；等待审批与闲置期间 `SpaceDO` 自动休眠，不产生计算时长费用。
+- **先暂存，完成后原子保存**　内置 Agent 的写操作落入 `staging_files`，任务正常结束后默认自动保存。手动模式下，`SpaceDO` 可在等待审阅时休眠。
 
 ---
 
@@ -140,9 +142,9 @@ flowchart LR
 
 ---
 
-## 4. 异步 Agent Turn、按需沙盒与休眠审批时序
+## 4. 异步 Agent Turn、按需沙盒与保存时序
 
-借助 `AIChatAgent` 的断线继续运行机制、`runFiber()` 崩溃恢复以及 `needsApproval` 免超时人工审批门禁，整个 Agent Turn 从提交、后台执行到跨时段审阅 Diff 在单个 `SpaceDO` 内完成异步闭环。
+`AIChatAgent` 在断线后继续执行任务。服务端在接收新消息时固定发起人身份和保存策略，已有待审草稿仍按手动模式处理。
 
 ```mermaid
 sequenceDiagram
@@ -154,7 +156,7 @@ sequenceDiagram
 
     User->>Worker: 通过 useAgentChat 提交整理/分析/排版指令
     Worker->>Space: 鉴权后经 WebSocket Hibernation 送达
-    Space->>Space: 消息落盘 SQLite 并启动 runFiber()
+    Space->>Space: 消息落盘 SQLite 并启动持久任务
     Note over User,Space: 此后用户可关闭网页或断网<br/>默认不取消服务端 Turn，所有 chunk 实时缓冲落盘
 
     Space->>Space: 自研压缩器从 SQLite 组装精炼模型上下文
@@ -172,17 +174,23 @@ sequenceDiagram
     deactivate VM
 
     Space->>LLM: 回传执行结果
-    LLM-->>Space: 调用 commit_staging 工具 (声明 needsApproval=true)
-    Space->>Space: 持久化 waiting-approval 状态并推送 Diff 审阅卡片
-    Note over Space: 等待人类审批期间豁免所有恢复超时<br/>SpaceDO 进入休眠 ($0 计算费)
-
-    Note over User: 数分钟或数小时后，用户重新打开 undoc.sh
-    User->>Space: WebSocket 重连，自动回放缓冲 chunk 并展示待审批卡片
-    User->>Worker: 审阅 Diff 后点击“批准合并” (或“拒绝”)
-    Worker->>Space: 投递 tool approval 响应
+    alt 默认自动保存
+        opt 指定版本摘要
+            LLM-->>Space: 调用 commit_staging 记录摘要
+        end
+        LLM-->>Space: 正常结束本轮生成
+        Space->>Space: 冻结变更，复查会话及编辑权限，检查取消状态
+    else AI_REQUIRE_APPROVAL=true
+        LLM-->>Space: 调用 commit_staging 请求审阅
+        Space->>Space: 冻结变更并持久化审批请求
+        Space-->>User: 展示待审批卡片，支持重连恢复
+        User->>Worker: 审阅差异并选择批准的文件
+        Worker->>Space: 投递 tool approval 响应
+    end
+    Note over Space: 仅成功且有权保存的变更进入下列步骤
     Space->>Space: 校验 base_version 乐观锁，单事务将 staging 合入 files 并记 commit
     Space-->>User: 经文档 WebSocket 同步更新至所有在线设备
-    Space-->>User: 向模型回报合并成功并输出总结，再次进入休眠
+    Space-->>User: 通过对话报告保存结果
 ```
 
 ---
@@ -317,9 +325,11 @@ erDiagram
 - **决策**：`SpaceDO` 内的工具按职责分流：目录查看、FTS5 全文检索、单篇读写与精确局部编辑直走宿主 JS（~1–2 ms，不启 VM）；批量正则整理、脚本统计、格式转换与 PDF 排版走 `run_bash` 按需唤起 `unkernel`（20–80 ms）。
 - **理由**：80% 以上的高频日常操作完全跳过虚拟机启动，兼顾极致响应速度与 64 MiB 沙盒预算。
 
-### ADR-07：所有 Agent 写操作强制经过 `staging_files` 覆盖层 + `needsApproval` 挂起审阅
-- **决策**：无论是宿主 JS 写工具还是 `unkernel` 通过 9p 写入 `/workspace`，变更一律落入 `staging_files` 表；读操作优先叠加 `staging_files` 再回退 `files`。合并正式库的工具声明 `needsApproval=true`，自动挂起等待用户审阅 Diff；用户批准后以单条 SQLite 事务原子合并并生成 `commit`。
-- **理由**：保证正式文档在用户确认前绝不被破坏，天然支持逐篇接受、拒绝与一键时光倒流；`AIChatAgent` 对等待人类审批的 Turn 豁免恢复超时，等待期间 `SpaceDO` 自动休眠停费。
+### ADR-07　所有 Agent 写操作经过 `staging_files` 覆盖层，按服务端策略保存
+
+宿主写工具和 `unkernel` 成功执行后产生的文件变更都进入本轮暂存区。读操作优先读取本轮变更，再回退到正式文档。默认模式在任务成功结束时将整批变更写入一个历史版本。工具失败、停止生成或版本冲突会阻止保存，避免留下部分修改。
+
+手动模式保留 AI SDK 工具审批、逐篇选择和拒绝能力。用户可在任一模式下恢复历史版本。独立的 MCP 提案仅允许空间所有者审阅和决定。
 
 ### ADR-08：并发写冲突与 9p 缓存一致性治理
 - **决策**：`SpaceDO` 内置单空间文件操作异步串行队列；写回与草稿合并执行基于 `version` 的乐观锁（CAS）校验；`unkernel` 挂载 `/workspace` 时显式设置 9p 为无缓存模式（`cache=none`）。

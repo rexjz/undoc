@@ -22,9 +22,12 @@ const commitInput = z.object({ runId: z.string().max(256), summary: z.string().t
 export function workspaceTools(docs: Store, draft: Draft, save: (draft: Draft) => void,
   authorized: boolean, signal: AbortSignal, shell?: Shell) {
   const { runId } = draft
+  const automatic = !!draft.auto && !draft.review
+  const savePolicy = automatic ? 'Applied together at successful completion.' : 'Requires later commit_staging for review.'
   const assertWritable = () => {
     signal.throwIfAborted()
     if (draft.review) throw new Error('Review has already started')
+    if (draft.auto?.summary) throw new Error('Changes already finalized')
   }
   const workspace = {
     list: () => docs.list(runId),
@@ -47,6 +50,7 @@ export function workspaceTools(docs: Store, draft: Draft, save: (draft: Draft) =
   // validating a previously approved call before execute().
   async function requireReview(input: z.infer<typeof commitInput>, {toolCallId}: {toolCallId: string}) {
     signal.throwIfAborted()
+    if (automatic) return undefined
     const denied = { type: 'denied', reason: 'Invalid or closed run. Stage changes before requesting review.' } as const
     if (input.runId !== runId || !toolCallId || toolCallId.length > 256 ||
       /[\u0000-\u001f\u007f-\u009f]/.test(input.summary)) return denied
@@ -87,17 +91,17 @@ export function workspaceTools(docs: Store, draft: Draft, save: (draft: Draft) =
       inputSchema: z.object({ path, offset: z.number().int().nonnegative().optional() }),
       execute: async ({path, offset = 0}) => {
         const file = await workspace.read(path)
-        if (!file) return { path, error: 'File not found' }
+        if (!file) return { path, found: false }
         return { path, length: file.content.length, offset, content: file.content.slice(offset, offset + 12000) }
       },
     }),
     write_file: tool({
-      description: 'Stage a new file or replace its entire text. Requires later commit_staging.',
+      description: 'Stage a new file or replace its entire text. ' + savePolicy,
       inputSchema: z.object({ path, content: z.string().max(64000) }),
       execute: ({path, content}) => stage(path, content),
     }),
     edit_file: tool({
-      description: 'Stage a single exact replacement. Include enough surrounding text to match uniquely.',
+      description: 'Stage a single exact replacement. Include enough surrounding text to match uniquely. ' + savePolicy,
       inputSchema: z.object({ path, find: z.string().min(1).max(16000), replace: z.string().max(32000) }),
       execute: async ({path, find, replace}) => {
         const file = await workspace.read(path)
@@ -107,23 +111,37 @@ export function workspaceTools(docs: Store, draft: Draft, save: (draft: Draft) =
       },
     }),
     delete_file: tool({
-      description: 'Stage deletion of one file. Requires later commit_staging.',
+      description: 'Stage deletion of one file. ' + savePolicy,
       inputSchema: z.object({ path }),
       execute: ({path}) => stage(path, null),
     }),
     ...(shell ? { run_bash: tool({
-      description: 'Run a Linux script in /workspace with no network. Use rg, jq, awk, sed, sqlite3, qjs, micropython, tcc, typst or diff. 15s limit. Only successful commands stage UTF-8 file changes. Output PDFs in /workspace produce a staged .pdf.md link. Review all writes with commit_staging.',
+      description: 'Run a Linux script in /workspace with no network. Use rg, jq, awk, sed, sqlite3, qjs, micropython, tcc, typst or diff. 15s limit. Only successful commands stage UTF-8 file changes. Output PDFs in /workspace produce a staged .pdf.md link. ' + savePolicy,
       inputSchema: z.object({ script: z.string().min(1).max(16000) }),
       execute: async ({script}) => {
+        assertWritable()
         const result = await shell(script, signal, workspace)
         return { exitCode: result.exitCode, stdout: excerpt(result.stdout, 8000), stderr: excerpt(result.stderr, 2000) }
       },
     }) } : {}),
     commit_staging: tool({
-      description: 'Request human review of the entire frozen draft. Call alone, after staging is complete.',
+      description: automatic
+        ? 'Finalize this run and set its history summary. The server applies it after a successful final reply. Call once after all writes.'
+        : 'Request human review of the entire frozen draft. Call alone, after staging is complete.',
       inputSchema: commitInput,
       execute: async (input, {toolCallId}) => {
         signal.throwIfAborted()
+        if (automatic && draft.auto) {
+          if (input.runId !== runId || draft.auto.summary || /[\u0000-\u001f\u007f-\u009f]/.test(input.summary)) {
+            return { committed: false, error: 'Invalid or closed run' }
+          }
+          if (!(await docs.changes(runId)).length) return { committed: false, unchanged: true }
+          // No early commit. Cancellation or failure during the final model
+          // step must still discard the entire batch.
+          draft.auto.summary = input.summary
+          save(draft)
+          return { scheduled: true, runId }
+        }
         const review = draft.review
         if (!authorized || !review?.decision?.approved || review.toolCallId !== toolCallId ||
             runId !== input.runId || review.summary !== input.summary) {

@@ -9,6 +9,7 @@ export interface Env extends ExtensionEnv {
   AI_BASE_URL?: string;
   AI_API_KEY?: string;
   AI_MODEL?: string;
+  AI_REQUIRE_APPROVAL?: string;
   REGISTRATION_CODE?: string;
   REQUIRE_INVITATION?: string;
 }

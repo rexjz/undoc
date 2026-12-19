@@ -2,6 +2,8 @@
 
 Both integrations are off by default. They use the existing Worker, D1, space Durable Objects and private R2 bucket. You can enable either one independently.
 
+`AI_REQUIRE_APPROVAL` controls the built-in assistant only. External MCP writes always require a separate owner decision, including when the assistant saves edits automatically.
+
 ## Configuration
 
 Use Worker variables for the non-secret settings below. For local development, use the ignored `.dev.vars` file. Use a Worker secret for `MCP_TOKEN` in a deployed environment. Keep that secret out of source, command arguments, URLs, client bundles and logs.

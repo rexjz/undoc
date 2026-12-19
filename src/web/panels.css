@@ -12,6 +12,7 @@
 .suggestions button:hover { background: #f7faff; border-color: #c4d5fe; color: var(--accent) }
 .question { background: #eaf1ff; color: #172746; padding: 10px 14px; border-radius: 16px 16px 4px 16px; max-width: 89%; width: fit-content; margin: 0 0 18px auto; white-space: pre-wrap; overflow-wrap: anywhere }
 .response { margin: 0 0 22px }
+.apply-policy { margin: 8px 16px 0; color: var(--muted); font-size: 12px; text-align: center }
 .response .prose h1, .response .prose h2 { font-size: 1.17em }
 .tool { margin: 9px 0; font-size: 13px; color: var(--muted) }
 .tool summary { display: flex; align-items: center; cursor: pointer; gap: 7px }

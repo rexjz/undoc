@@ -8,8 +8,10 @@ import WebSocket from 'ws'
 import { fixture } from './provider.mjs'
 
 const origin = 'http://127.0.0.1:' + Number(process.env.TEST_PORT || 8787)
-const { server, calls } = fixture()
-server.listen(19918, '127.0.0.1')
+const automatic = process.argv.includes('--auto')
+const plan = {}
+const { server, calls } = fixture(automatic ? plan : undefined)
+server.listen(Number(process.env.TEST_PROVIDER_PORT || 19918), '127.0.0.1')
 await once(server, 'listening')
 let cookie = ''
 let space
@@ -51,13 +53,108 @@ try {
   space = '/api/spaces/' + id
   const docs = space + '/docs/'
   const chat = '/agents/space-do/' + id
-  assert.equal((await api(chat + '/sessions')).enabled, true, 'Configure the local fixture as AI provider')
+  const sessions = await api(chat + '/sessions')
+  assert.equal(sessions.enabled, true, 'Configure the local fixture as AI provider')
+  assert.equal(sessions.requireApproval, !automatic, 'Use --auto with default settings or set AI_REQUIRE_APPROVAL=true')
   const changes = async () => (await api(docs + 'changes')).changes
   const history = () => api(chat + '/get-messages')
   const file = () => api(docs + 'file?path=review.md')
   const path = 'review.md'
   const original = await api(docs + 'file', 'PUT', { path, content: 'original', version: 0 })
-  for (const outcome of ['reject', 'approve', 'conflict']) {
+  if (automatic) {
+    const commits = async () => (await api(docs + 'history')).commits
+    const write = ['write_file', { path, content: 'automatic' }]
+    const shell = script => ['run_bash', {script: 'cd /workspace && ' + script}]
+    const summary = runId => ['commit_staging', {runId, summary: 'Automatic update'}]
+    async function turn(name, steps, status, {count = 1, finishReason, disconnect, beforeFinish} = {}) {
+      const ws = await connect(chat)
+      const id = crypto.randomUUID()
+      const message = { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: name }] }
+      const start = calls.length
+      const gate = Promise.withResolvers()
+      Object.assign(plan, { steps, finishReason, beforeFinish: beforeFinish ? () => gate.promise : undefined })
+      ws.send(JSON.stringify({ type: 'cf_agent_use_chat_request', id,
+        init: { method: 'POST', body: JSON.stringify({ trigger: 'submit-message', messages: [message] }) } }))
+      await until('start ' + name, () => calls.length > start)
+      if (disconnect) ws.close()
+      if (beforeFinish) {
+        try {
+          await until('wait for last model step', () => calls.at(-1).name === 'summary')
+          assert.equal((await changes()).length, count)
+          await beforeFinish(() => ws.send(JSON.stringify({type:'cf_agent_chat_request_cancel', id})))
+        } finally {
+          gate.resolve()
+        }
+      }
+      if (status) {
+        const result = await until(name, async () => {
+          const messages = await history()
+          const latest = messages.at(-1)
+          if (messages.at(-2)?.id !== message.id) return
+          assert.equal(latest.parts.some(p => p.state === 'approval-requested'), false)
+          return latest.parts.find(p => p.type === 'data-undoc-apply')?.data
+        })
+        assert.deepEqual(result, {status, count})
+      }
+      await until('cleanup', async () => !(await changes()).length)
+      ws.close()
+      console.log('PASS', name)
+    }
+    await turn('write and explicitly finalize while disconnected', run => [write, summary(run)], 'applied', {disconnect:true})
+    assert.equal((await file()).content, 'automatic')
+    const first = (await commits())[0]
+    assert.equal(first.author, 'agent')
+    assert.equal(first.summary, 'Automatic update')
+    await turn('implicit edit', () => [['edit_file', {path, find:'automatic', replace:'edited'}]], 'applied')
+    assert.equal((await file()).content, 'edited')
+    await turn('implicit deletion', () => [['delete_file', {path}]], 'applied')
+    assert.deepEqual((await api(docs + 'tree')).files, [])
+    await api(docs + 'restore', 'POST', {id:first.id, head:(await commits())[0].id})
+    assert.equal((await file()).content, 'automatic')
+    await turn('sandbox creates and deletes without commit', () => [shell('rm review.md && printf test > sandbox.md')], 'applied', {count:2})
+    assert.deepEqual((await api(docs + 'tree')).files.map(f => f.path), ['sandbox.md'])
+    assert.equal((await api(docs + 'file?path=sandbox.md')).content, 'test')
+    await turn('sandbox writes with summary', run => [shell('printf original > review.md'), summary(run)], 'applied')
+    assert.equal((await file()).content, 'original')
+    await turn('atomic conflict', run => [write, ['delete_file', {path:'sandbox.md'}], summary(run)], 'conflict', {
+      count: 2,
+      beforeFinish: async () => {
+        const base = await file()
+        assert.equal(base.content, 'original')
+        await api(docs + 'file', 'PUT', {path, content:'manual', version:base.version})
+      },
+    })
+    assert.equal((await api(docs + 'file?path=sandbox.md')).content, 'test')
+    const head = (await commits())[0]
+    await turn('truncated after commit_staging', run => [write, summary(run)], 'failed', {finishReason:'length'})
+    await turn('failed command discards earlier writes', () => [write, shell('exit 1')], 'failed')
+    await turn('cancel during final answer', run => [write, summary(run)], null, {
+      beforeFinish: async cancel => {
+        cancel()
+        await until('cancel', async () => !(await changes()).length)
+      },
+    })
+    const owner = cookie
+    const email = crypto.randomUUID() + '@example.org'
+    try {
+      cookie = ''
+      await api('/api/register', 'POST', {email, password:crypto.randomUUID()})
+      const editor = cookie
+      cookie = owner
+      await api(space + '/members', 'POST', {email, role:'editor'})
+      cookie = editor
+      await turn('editor demotion before publish', run => [write, summary(run)], 'denied', {
+        beforeFinish: async () => {
+          cookie = owner
+          await api(space + '/members', 'POST', {email, role:'viewer'})
+        },
+      })
+    } finally {
+      cookie = owner
+    }
+    assert.equal((await file()).content, 'manual')
+    assert.deepEqual((await commits())[0], head)
+  } else for (const outcome of ['reject', 'approve', 'conflict']) {
     const previous = await file()
     const prompt = process.argv.includes('--shell') ? 'run_bash' : 'write_file'
     if (outcome === 'conflict') {

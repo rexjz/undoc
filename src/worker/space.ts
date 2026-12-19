@@ -3,7 +3,8 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { type AgentContext, type Connection, type ConnectionContext } from 'agents'
 import { classifyProviderError, withoutContinueCheckpoint } from 'agents/chat'
 import { createAI, type CloudflareLanguageModelId } from 'agents/models/ai-sdk'
-import { convertToModelMessages, isToolUIPart, stepCountIs, streamText } from 'ai'
+import { convertToModelMessages, createUIMessageStreamResponse, isToolUIPart, stepCountIs, streamText } from 'ai'
+import { applyAtFinish, requiresApproval } from './agent/apply.ts'
 import { compactSteps, instructions, recentHistory } from './agent/context.ts'
 import { matchesReview, parseFrame, question, route, validSelection, type Draft } from './agent/protocol.ts'
 import { Conversations } from './agent/sessions.ts'
@@ -102,7 +103,16 @@ export class SpaceDO extends AIChatAgent<Env> {
           const message = question(frame.init.body)
           if (!message || message.id === 'cf_continue_checkpoint' ||
               await this.sessions.session().getMessage(message.id)) return refuse('Invalid or duplicate message')
+          const previous = this.draft
+          if (previous) await this.discard(previous)
           if (!this.isChat(socket)) return
+          // Bind the authenticated actor and policy to this question only.
+          // Never trust or forward an identity, run ID or policy from the body.
+          const { user, session, space } = socket.state as Identity
+          this.saveDraft({
+            runId: crypto.randomUUID(), questionId: message.id, requestId: frame.id,
+            ...(!requiresApproval(this.env.AI_REQUIRE_APPROVAL) && { auto: { actor: {user, session, space} } }),
+          })
           const body = JSON.stringify({ trigger: 'submit-message', messages: [message] })
           return await dispatch(socket, JSON.stringify({ ...frame, init: { method: 'POST', body } }))
         }
@@ -256,7 +266,8 @@ export class SpaceDO extends AIChatAgent<Env> {
         this.admitting = false
       }
     }
-    return json({enabled: !!modelFor(this.env), activeId: this.chats.activeId, sessions: this.chats.list()})
+    return json({enabled: !!modelFor(this.env), requireApproval: requiresApproval(this.env.AI_REQUIRE_APPROVAL),
+      activeId: this.chats.activeId, sessions: this.chats.list()})
   }
 
   private async discard(draft: Draft) {
@@ -309,13 +320,13 @@ export class SpaceDO extends AIChatAgent<Env> {
       maxRetries: 2, streamRetries: 1,
       timeout: { stepMs: 120_000 },
       prepareStep: async ({messages}) => ({
-        instructions: instructions(run.runId, await this.docs.changes(run.runId), !!decision),
+        instructions: instructions(run.runId, await this.docs.changes(run.runId), !!decision, !!run.auto),
         messages: compactSteps(messages),
-        ...(decision && { activeTools: [] }),
+        ...((decision || run.auto?.summary) && { activeTools: [] }),
       }),
       onError: () => {}, // Never log upstream request bodies, credentials or document text.
     })
-    return result.toUIMessageStreamResponse({
+    const stream = result.toUIMessageStream({
       originalMessages: this.messages,
       onError(error) {
         // SSE carries only text. Preserve the SDK's in-band "overloaded"
@@ -325,6 +336,13 @@ export class SpaceDO extends AIChatAgent<Env> {
           ? 'AI provider overloaded. Please retry later.'
           : 'AI request failed. Check the model configuration or retry later.'
       },
+    })
+    const auto = run.auto
+    if (!auto) return createUIMessageStreamResponse({ stream })
+    const canPublish = async () => await this.hasAccess(auto.actor, true) &&
+      !this.destroyed && this.draft?.runId === run.runId
+    return createUIMessageStreamResponse({
+      stream: stream.pipeThrough(applyAtFinish(this.docs, run, signal, canPublish, draft => this.saveDraft(draft))),
     })
   }
 }

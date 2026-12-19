@@ -1,5 +1,7 @@
 # UnDoc 上线验收记录
 
+> 这份历史记录对应下方列出的手动审批版本。后续内置助手改为默认自动保存，具体策略见 [README](../README.md#助手保存策略)。下列生产验收结果仅适用于当时的版本。
+
 2026-12-19，上海时间。生产地址为 [undoc.sh](https://undoc.sh)，Cloudflare Worker 版本为 `a5b2bfc0-eb8a-4a09-8a00-ac9d7eb91c44`，对应应用提交 `3a7284a`。本次运行由 Orca 主会话协调 Codex `gpt-6.3-astra`，推理强度为 high。
 
 ## 生产实测

@@ -12,10 +12,10 @@ const Review = lazy(() => import('./Review'))
 type Props = {
   id: string; path?: string; revision: number; hide: () => void; save: () => Promise<boolean>; open: (path: string) => void
 }
-type Sessions = { enabled: boolean; activeId: string; sessions: { id: string; title: string; createdAt: number }[] }
+type Sessions = { enabled: boolean; requireApproval: boolean; activeId: string; sessions: { id: string; title: string; createdAt: number }[] }
 const tools: Record<string, string> = {
-  search_docs: '检索文档', list_files: '浏览目录', read_file: '读取文档', write_file: '撰写草稿',
-  edit_file: '编辑草稿', delete_file: '标记删除', commit_staging: '合并草稿', run_bash: '执行命令',
+  search_docs: '检索文档', list_files: '浏览目录', read_file: '读取文档', write_file: '写入文件',
+  edit_file: '编辑文件', delete_file: '标记删除', commit_staging: '提交变更', run_bash: '执行命令',
 }
 const toolStates: Record<string, string> = {
   'input-streaming': '准备中', 'input-available': '执行中', 'output-available': '已完成',
@@ -56,7 +56,7 @@ export default function Assistant(props: Props) {
     {error && <div className="notice"><Alert>{error}</Alert><button className="link" onClick={() => setRetry(v => v + 1)}>重试</button></div>}
     {sessions ? <Boundary key={sessions.activeId} fallback={<div className="hint">无法载入对话。<button className="link" onClick={props.hide}>关闭助手</button></div>}>
       <AfterCleanup>
-        <Conversation {...props} enabled={sessions.enabled} />
+        <Conversation {...props} enabled={sessions.enabled} requireApproval={sessions.requireApproval} />
       </AfterCleanup>
     </Boundary> : !error && <Loading />}
     {modal === 'new' && <Modal title="新建对话" close={close}>
@@ -85,7 +85,7 @@ function AfterCleanup({ children }: { children: ReactNode }) {
 }
 
 type Part = UIMessage['parts'][number]
-function Conversation({ id, path, enabled, save, open }: Props & { enabled: boolean }) {
+function Conversation({ id, path, enabled, requireApproval, save, open }: Props & Pick<Sessions, 'enabled' | 'requireApproval'>) {
   const [text, setText] = useState('')
   const [connected, setConnected] = useState(false)
   const [review, setReview] = useState(false)
@@ -139,14 +139,24 @@ function Conversation({ id, path, enabled, save, open }: Props & { enabled: bool
   }
   function partView(part: Part, index: number) {
     if (part.type === 'text') return <Markdown key={index} content={part.text} open={open} />
+    if (part.type === 'data-undoc-apply') {
+      const { status, count } = part.data as { status: string; count: number }
+      if (status === 'applied') return <p key={index} className="muted" role="status">
+        已自动保存 {count} 个文件的变更，可在「版本历史」恢复。
+      </p>
+      return <Alert key={index}>{status === 'conflict' ? '文件已被其他人或设备修改，本次变更未保存。请刷新后重试。'
+        : status === 'denied' ? '会话或编辑权限已失效，本次变更未保存。' : '本次操作未能完整执行，变更未保存。'}</Alert>
+    }
     if (!isToolUIPart(part)) return null
     const tool = getToolName(part)
     if (pending && part.toolCallId === pending.toolCallId && draft) return <div className="approval" key={index}>
       <strong>等待审阅</strong><p>{draft.summary}</p>
       <button className="primary" onClick={() => setReview(true)}>审阅变更</button>
     </div>
+    const scheduled = tool === 'commit_staging' && part.state === 'output-available' &&
+      (part.output as { scheduled?: boolean } | undefined)?.scheduled
     return <details key={index} className="tool">
-      <summary><Terminal />{tools[tool] || tool} · {toolStates[part.state] || part.state}</summary>
+      <summary><Terminal />{scheduled ? '记录版本摘要' : tools[tool] || tool} · {toolStates[part.state] || part.state}</summary>
       <pre>{JSON.stringify(part.input, null, 2)}</pre>
       {part.state === 'output-error' && <Alert>{part.errorText}</Alert>}
       {part.state === 'output-available' && <pre>{JSON.stringify(part.output, null, 2)}</pre>}
@@ -180,6 +190,8 @@ function Conversation({ id, path, enabled, save, open }: Props & { enabled: bool
     {(problem || chat.error) && <div className="notice"><Alert>{problem || message(chat.error)}</Alert>
       <IconButton title="关闭提示" onClick={() => { setProblem(''); chat.clearError() }}><X /></IconButton></div>}
     {!enabled && chat.messages.length > 0 && <p className="hint">模型服务尚未配置，暂时无法发送消息。</p>}
+    {enabled && !pending && <p className="apply-policy">{requireApproval
+      ? '文档变更需审阅后保存' : '助手会自动保存修改和删除，可从版本历史恢复'}</p>}
     {enabled && <form className="composer" onSubmit={e => { e.preventDefault(); void send() }}>
       {path && <IconButton title="引用当前文档路径" onClick={() => {
         setText(value => value + '「' + path + '」')

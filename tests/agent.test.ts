@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { ModelMessage, UIMessage } from 'ai'
+import type { ModelMessage, UIMessage, UIMessageChunk } from 'ai'
+import { applyAtFinish, requiresApproval } from '../src/worker/agent/apply.ts'
+import { DocumentError } from '../src/worker/documents/validation.ts'
 import { compactSteps, instructions, recentHistory } from '../src/worker/agent/context.ts'
 import { matchesReview, parseFrame, question, route, validSelection, type Approval, type Draft } from '../src/worker/agent/protocol.ts'
 import { workspaceTools } from '../src/worker/agent/tools.ts'
@@ -103,6 +105,93 @@ test('tool policy freezes once, blocks later writes, enforces server decision an
   await resumed.tools.commit_staging.execute!(input, options)
   await resumed.tools.commit_staging.execute!(input, options)
   assert.deepEqual(calls, ['draft', {run:'draft', summary:input.summary, paths:['a.md']}])
+})
+
+function automaticRun() {
+  const run: Draft = {...draft, auto: {actor: {user:'editor', session:'session', space:'space'}}}
+  const calls: string[] = []
+  const abort = new AbortController()
+  const docs = {
+    list: async () => [], read: async () => null, search: async () => [],
+    stage: async () => {}, stageBatch: () => {},
+    changes: async () => [{...input, path:'a.md', baseVersion:0, before:null, after:'abc'}],
+    freeze: async (id: string) => { calls.push('freeze ' + id) },
+    reject: async (id: string) => { calls.push('reject ' + id) },
+    commit: async (id: string, summary: string) => {
+      calls.push('commit ' + id + ' ' + summary)
+      return {id:'c', paths:['a.md']}
+    },
+  }
+  const finish = async (chunks: UIMessageChunk[], access = async () => true) => {
+    const output: UIMessageChunk[] = []
+    const source = new ReadableStream<UIMessageChunk>({start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk)
+      controller.close()
+    }})
+    await source.pipeThrough(applyAtFinish(docs, run, abort.signal, access, () => {}))
+      .pipeTo(new WritableStream({write(chunk) { output.push(chunk) }}))
+    return output
+  }
+  return {docs, calls, run, abort, finish}
+}
+
+const stop = {type:'finish', finishReason:'stop'} as const
+
+test('automatic is the default for new runs only, with an explicit manual opt-in', () => {
+  assert.equal(requiresApproval(), false)
+  assert.equal(requiresApproval('false'), false)
+  assert.equal(requiresApproval('true'), true)
+  assert.equal(requiresApproval('typo'), true)
+  const {docs, run, abort} = automaticRun()
+  for (const unsafe of [draft, {...run, review}, {...run, runId:'mcp-external'}]) {
+    assert.throws(() => applyAtFinish(docs, unsafe, abort.signal, async () => true, () => {}))
+  }
+})
+
+test('commit_staging only records a summary and locks further writes until clean finish', async () => {
+  const {docs, run, calls, abort, finish} = automaticRun()
+  const {tools, requireReview} = workspaceTools(docs, run, () => {}, false, abort.signal)
+  const options = {toolCallId:'call', messages:[], abortSignal:abort.signal, context:{}}
+  assert.equal(await requireReview(input, options), undefined)
+  await tools.commit_staging.execute!({...input, runId:'mcp-other'}, options)
+  assert.equal(run.auto?.summary, undefined)
+  assert.deepEqual(await tools.commit_staging.execute!(input, options), {scheduled:true, runId:run.runId})
+  await assert.rejects(Promise.resolve(tools.delete_file.execute!({path:'a.md'}, options)), /finalized/)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(await finish([stop]), [{type:'data-undoc-apply', data:{status:'applied', count:1}}, stop])
+  assert.deepEqual(calls, ['freeze draft', 'commit draft Update notes'])
+})
+
+test('normal completion supplies a default summary, conflicts discard the entire draft', async () => {
+  const success = automaticRun()
+  await success.finish([stop])
+  assert.deepEqual(success.calls, ['freeze draft', 'commit draft AI · a.md'])
+  const conflict = automaticRun()
+  conflict.docs.commit = async () => { throw new DocumentError(409, 'Version changed') }
+  assert.deepEqual(await conflict.finish([stop]), [{type:'data-undoc-apply', data:{status:'conflict', count:1}}, stop])
+  assert.deepEqual(conflict.calls, ['freeze draft', 'reject draft'])
+})
+
+test('failed, partial, aborted and unauthorized turns cannot publish', async () => {
+  const streams: UIMessageChunk[][] = [
+    [], [{type:'abort'}, stop], [{type:'error', errorText:'failed'}, stop],
+    [{type:'finish', finishReason:'tool-calls'}], [{type:'finish', finishReason:'length'}],
+    [{type:'tool-output-available', toolCallId:'cmd', output:{exitCode:1}}, stop],
+    [{type:'tool-output-error', toolCallId:'edit', errorText:'failed'}, stop],
+  ]
+  for (const chunks of streams) {
+    const attempt = automaticRun()
+    await attempt.finish(chunks)
+    assert.ok(!attempt.calls.some(action => action.startsWith('commit')))
+  }
+  for (const cancel of [true, false]) {
+    const attempt = automaticRun()
+    await attempt.finish([stop], async () => {
+      if (cancel) attempt.abort.abort()
+      return cancel
+    })
+    assert.deepEqual(attempt.calls, ['freeze draft', 'reject draft'])
+  }
 })
 
 test('compaction preserves original UI data, the current goal and recent tool pairs', () => {
