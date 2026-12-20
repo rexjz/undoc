@@ -45,7 +45,8 @@ async function theme(palette, mode) {
 }
 try {
   await page.goto(origin)
-  await page.getByText('Welcome back').waitFor()
+  await page.getByText('A document agent powered by unkernel and Cloudflare Workers.').waitFor()
+  assert.equal(await page.title(), 'UnDoc — A document agent')
   await theme('ember','light')
   await check('login')
   await button('Fjord').focus()
@@ -61,13 +62,14 @@ try {
   await page.emulateMedia({colorScheme:'light'})
   await theme('fjord','dark')
   await page.reload()
-  await page.getByText('Welcome back').waitFor()
+  await page.getByText('A document agent powered by unkernel and Cloudflare Workers.').waitFor()
   await theme('fjord','dark')
   await page.setViewportSize({width:320,height:568})
   await click('Sign up')
   await check('signup')
   await page.locator('header button').click()
   await page.locator('html[lang="zh-CN"]').waitFor()
+  assert.equal(await page.title(), 'UnDoc — 文档 Agent')
   await check('signup-zh')
   await page.locator('header button').click()
   const email = crypto.randomUUID()+'@example.org'
