@@ -1,18 +1,22 @@
 # UnDoc
 
+[简体中文](./README.zh-CN.md)
+
 > A document agent powered by unkernel and Cloudflare Workers.
 
-UnDoc（`undoc.sh`）是由 `unkernel` 与 Cloudflare Workers 驱动的文档 Agent 技术演示。左栏管理目录，中栏编辑和预览标准 Markdown 及纯文本文件，右栏内置 Agent 负责检索、改写文档，并在需要脚本处理时调用 `run_bash` 操作工作区。
+UnDoc (`undoc.sh`) is a technical demo of a document agent built with `unkernel` and Cloudflare Workers. Manage folders on the left, edit and preview standard Markdown and plain text in the center, and ask the assistant on the right to find or rewrite documents. When a task calls for a script, the assistant runs it in the workspace with `run_bash`.
 
-整个应用运行在 Cloudflare Workers 上。单个 Worker 负责路由和鉴权，全局 D1 保存账号与空间索引，每个空间对应一个独立的 `SpaceDO` Durable Object（基于 `@cloudflare/ai-chat` 与 Vercel AI SDK），在同库 SQLite 内维护文档、全文索引、暂存区、版本历史和可恢复对话，R2 保存附件、导出 PDF 与只读工具链。
+The entire app runs on Cloudflare Workers. A single Worker handles routing and authentication. A shared D1 database stores accounts and the space index. Each space has its own `SpaceDO` Durable Object built with `@cloudflare/ai-chat` and the Vercel AI SDK. Its SQLite database holds documents, a full-text index, staged changes, version history, and resumable conversations. R2 stores attachments, exported PDFs, and the read-only toolchain.
 
-当 Agent 调用 `run_bash` 时，服务端在 `SpaceDO` 内用 `unkernel` 启动单核、无 JIT、无外网的 64 MiB Linux 7.x 客体（Wasm），超时 15 秒，通过 copy-on-write 的 `9p` 挂载 `/workspace` 与只读 `/opt/bin`。该沙盒仅由 Agent 调用，并非人工交互终端。命令成功后只暂存工作区变更，**内置助手默认在整轮正常结束后统一保存为一个版本**，也可在侧栏「版本历史」中恢复整个空间。
+Each `run_bash` call starts a single-core, 64 MiB Linux 7.x guest inside `SpaceDO` using `unkernel` (Wasm). The guest has no JIT or external network access and times out after 15 seconds. It uses `9p` for a copy-on-write workspace at `/workspace` and read-only tools in `/opt/bin`. Only the agent can use the sandbox. There is no interactive terminal.
 
-[架构设计](docs/architecture/undoc-architecture-design.md) · [会话和审批协议](src/worker/agent/contract.md) · [MCP 和定期归档](docs/extensions.md)
+A successful command stages its changes. **By default, the assistant saves all changes as one version when the turn finishes successfully.** To restore the entire space, open **Version history** in the sidebar.
 
-## 快速演示
+[Architecture](docs/architecture/undoc-architecture-design.md) · [Sessions and approvals](src/worker/agent/contract.md) · [MCP and scheduled archives](docs/extensions.md)
 
-在已启用模型的实例上新建一个空白测试空间，把下面任一指令发给右侧助手，即可体验标准 Markdown 文件、服务端 `unkernel` Linux 沙盒与版本历史回滚。若空间内已存在同名文件，指令会要求助手立即停止，避免覆盖已有文档。
+## Quick demo
+
+On an instance with a model enabled, create an empty test space and send either prompt below to the assistant on the right. Try working with Markdown files, running commands in the server-side `unkernel` Linux sandbox, and restoring a previous version. Both prompts tell the assistant to stop if any target already exists, so it won't overwrite your files.
 
 **English**
 
@@ -26,47 +30,53 @@ Work only in a new empty test space. First check whether notes/, summary.md, sum
 请仅在新建的空白测试空间中执行。先检查 notes/、summary.md、summary.pdf 或 summary.pdf.md 是否已存在，只要存在任意一个就立即停止，不做任何修改。若均不存在，先在 notes/ 下创建 3 篇简短的 Markdown 笔记，包含 #tags 和 `- [ ]` 待办项。再调用 run_bash 输出 `uname -srm` 并列出 `/opt/bin`，统计 notes/ 中的标签和未完成待办写入 `summary.md`。如果 `/opt/bin/typst` 存在，将同一汇总以英文编译为一页 `summary.pdf`。最后附上简短的版本摘要。
 ```
 
-运行后可展开 `run_bash` 工具详情查看内核与工具列表，在文件树查看生成的 `summary.md`（若环境已加载 `/opt/bin/typst`，还会生成指向 R2 附件的 `summary.pdf.md`），并在侧栏「版本历史」中恢复变更。
+Expand the `run_bash` tool details to see the kernel version and available tools. Open `summary.md` in the file tree. If `/opt/bin/typst` is available, you'll also see `summary.pdf.md` with a link to the PDF in R2. To undo the changes, open **Version history** in the sidebar.
 
-## 本地开发
+## Local development
 
-使用 Node.js 24.20 以上版本和 pnpm 10.4.1。开发与验收也可用 Node.js 26。首次启动会准备 Linux 内核、构建前端、迁移本地 D1 并启动 Wrangler。
+Use Node.js 24.20 or later and pnpm 10.4.1. Node.js 26 also works for development and acceptance testing. On first launch, the dev script prepares the Linux kernel, builds the frontend, applies local D1 migrations, and starts Wrangler.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-打开 Wrangler 输出的本地地址。默认仅提供知识库功能，未配置邀请码时允许本地注册。若要启用本地对话，在未被 Git 跟踪的 `.dev.vars` 中设置 `AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL`。地址应指向兼容 OpenAI 的 API 根路径。生产配置优先使用 Workers AI 绑定。文档由工具按需读入模型上下文，请按数据敏感性选择推理服务。
+Open the local URL that Wrangler prints. By default, only the knowledge base is available. Local registration is open when no invitation code is configured.
 
-## 外观和语言
+To enable local chat, set `AI_BASE_URL`, `AI_API_KEY`, and `AI_MODEL` in an untracked `.dev.vars` file. Point `AI_BASE_URL` at the root of an OpenAI-compatible API. In production, the Workers AI binding takes precedence. Tools load documents into the model's context on demand, so choose a provider suited to the sensitivity of your data.
 
-默认使用烧橙浅色。登录页、注册页、文件树底部和设置里都能选择烧橙或峡湾（Fjord），并切换浅色、深色或跟随系统。外观只保存在当前浏览器，同一浏览器配置中的账号共用。存储受限时，当前页面仍可切换。实现和复测见 [Tailwind v4 与长文性能验收](docs/design/tailwind-migration.md)。
+## Appearance and language
 
-支持英语和简体中文。登录页和注册页默认使用英语，可在右上角切换语言。注册时会保存当前选择。登录后使用账号偏好，可在工作区侧栏修改。没有语言资料的旧账号仍使用简体中文。
+UnDoc defaults to **Burnt orange** in light mode. On the sign-in and registration pages, below the file tree, or in settings, choose **Burnt orange** or **Fjord** and select light, dark, or system mode. Appearance preferences are local to the browser and shared by all accounts in the same browser profile. If browser storage is restricted, you can still change the appearance for the current page. See [Tailwind v4 migration and long-document performance tests](docs/design/tailwind-migration.md) for implementation and retesting details.
 
-新建对话使用创建者的账号语言。预建的默认对话在首次提问时确定语言。切换界面不会改变已有对话的提示、下一步建议或历史。升级前已有消息的对话继续跟随提问者的语言。详情见[语言偏好、迁移与验证](docs/i18n.md)。
+UnDoc supports English and Simplified Chinese. The sign-in and registration pages default to English. Use the language switcher in the upper right. UnDoc saves your selection when you register. After sign-in, you can change your account language in the workspace sidebar. Older accounts without a language preference keep Simplified Chinese.
 
-## 助手保存策略
+New conversations use the creator's account language. The default conversation gets its language when someone sends the first prompt. Changing the interface language leaves existing prompts, suggested next steps, and history unchanged. Conversations with messages from before the upgrade continue to follow the sender's language. See [Language preferences, migration, and verification](docs/i18n.md).
 
-空间所有者和编辑者可以使用内置助手。每轮修改先暂存，模型正常结束时由服务端复查发起人的登录状态和编辑权限，再将整批变更保存为一个版本。调用 `commit_staging` 可指定摘要，省略时自动生成。关闭网页后任务仍可继续。要取消尚未保存的修改，请在生成期间点击「停止」。执行失败、回复截断、权限失效或版本冲突时，整批变更都不会保存。
+## How the assistant saves changes
 
-如需人工审核，在本地 `.dev.vars` 设置 `AI_REQUIRE_APPROVAL=true`，或在部署配置的 `vars` 中设置 `"AI_REQUIRE_APPROVAL": "true"`。可逐个核对差异，批准选中文件会丢弃其余草稿。未设置或设为 `false` 时，新请求自动保存，已有待审草稿仍需处理。外部 MCP 默认关闭，即使启用写入也只能向空间所有者提交待审提案。
+Space owners and editors can use the built-in assistant. The assistant stages changes during each turn. When the model finishes normally, the server rechecks the sender's session and edit permissions, then saves the entire batch as one version. The assistant can supply a summary with `commit_staging`. Otherwise, UnDoc generates one automatically.
 
-## Linux 与工具链
+A turn can continue after you close the page. To discard unsaved changes, click **Stop** while the assistant is generating a response. If execution fails, the response is cut short, access expires, or a version conflict occurs, the server discards the entire batch.
 
-构建脚本校验固定版本的 [unkernel](https://github.com/pithings/unkernel/tree/8c60aa6)，修改基础镜像内的 kw9p 挂载参数，移除 SMP 补丁、磁盘模板及调试名称。每次命令使用一个新的单核、禁用 JIT 和外网的 64 MiB 客体。上游内核保留部分驱动。没有自行重编译整个 Linux 内核。
+To require manual review, set `AI_REQUIRE_APPROVAL=true` in your local `.dev.vars` or add `"AI_REQUIRE_APPROVAL": "true"` to `vars` in the deployment configuration. You can review each diff separately. **Approving selected files discards all other drafts in the batch.** If the setting is unset or `false`, new requests save automatically. Existing drafts still await review. External MCP access is disabled by default. Even with writes enabled, MCP clients can only submit proposals for the space owner to review.
 
-本地不装扩展工具也可使用基础 BusyBox。要准备完整工具链，在 x86_64 Linux 安装 uv、Python、gcc、make、bison、flex、gawk、curl、tar、xz、unzip、file 后运行以下命令。
+## Linux and the toolchain
+
+The build script verifies a pinned version of [unkernel](https://github.com/pithings/unkernel/tree/8c60aa6), adjusts the kw9p mount options in the base image, and strips the SMP patch, disk template, and debug names. It uses the upstream kernel with some drivers still included, without rebuilding Linux from scratch. Each command gets a fresh single-core, 64 MiB guest with JIT and external networking disabled.
+
+BusyBox works locally without extra tools. For the full toolchain, install uv, Python, gcc, make, bison, flex, gawk, curl, tar, xz, unzip, and file on x86_64 Linux, then run the following commands.
 
 ```sh
 bash scripts/build-tools.sh
 node scripts/toolchain.mjs local
 ```
 
-脚本下载校验过的源文件，使用 Zig 0.14.1 交叉编译 Bash、SQLite、QuickJS、MicroPython minimal 和 TinyCC，并校验 jq、ripgrep、Typst 的发行文件。awk、sed 和 diff 来自 BusyBox。TinyCC 适用于编译独立目标文件，没有完整的系统开发头文件。脚本会重建 `src/worker/toolchain.json`。本地重新编译可能改变内容哈希，发布前确认目标 R2 已包含清单中的对应对象。请保留上游版权与许可，分发二进制时同时满足各组件的源码及通知要求。
+The build script downloads and verifies source archives, then cross-compiles Bash, SQLite, QuickJS, MicroPython (minimal), and TinyCC with Zig 0.14.1. It also verifies release binaries for jq, ripgrep, and Typst. BusyBox provides awk, sed, and diff. TinyCC can compile standalone object files but lacks a full set of system development headers.
 
-## 测试
+The build regenerates `src/worker/toolchain.json`. Local rebuilds can change content hashes. Before deploying, check that the target R2 bucket contains the objects listed in the manifest. Keep upstream copyright and license notices and meet each component's source distribution and notice requirements when distributing binaries.
+
+## Testing
 
 ```sh
 pnpm typecheck
@@ -75,20 +85,20 @@ pnpm build
 node --test tests/extensions.local.mjs
 ```
 
-使用独立的本地测试数据。在一个终端运行下列命令，另一个终端依次执行 `pnpm test:platform:local` 和 `node tests/acceptance/review.mjs --auto`，验证自动保存、沙盒写入、历史恢复、冲突、权限变更和取消。测试脚本占用本地 19918 端口，提供固定的模型响应。其余组件运行真实 Worker 代码。
+Use isolated local test data. Run the commands below in one terminal. In a second terminal, run `pnpm test:platform:local` followed by `node tests/acceptance/review.mjs --auto`. These tests cover automatic saves, sandbox writes, version restoration, conflicts, permission changes, and cancellation. The test scripts serve fixed model responses on local port 19918. All other components run the actual Worker code.
 
 ```sh
 pnpm db:local
 pnpm exec wrangler dev --local --port 8787 --var AI_MODEL:test --var AI_BASE_URL:http://127.0.0.1:19918/v1 --var AI_API_KEY:fixture
 ```
 
-测试手动模式时，在上述 Wrangler 启动命令末尾追加 `--var AI_REQUIRE_APPROVAL:true` 并重新启动，依次执行 `node tests/acceptance/review.mjs` 和 `node tests/acceptance/review.mjs --shell`。更多测试见 [Agent 恢复测试](src/worker/agent/contract.md#local-verification) 和 [沙盒验收步骤](tests/sandbox.local.mjs)。
+To test manual review, append `--var AI_REQUIRE_APPROVAL:true` to the Wrangler dev command above and restart the server. Run `node tests/acceptance/review.mjs`, then `node tests/acceptance/review.mjs --shell`. For more tests, see [Agent recovery](src/worker/agent/contract.md#local-verification) and [Sandbox acceptance tests](tests/sandbox.local.mjs).
 
-## 部署
+## Deployment
 
-发布本版本前，先应用 D1 迁移 `0003_user_profiles.sql`。下方迁移命令会按顺序应用尚未执行的迁移。
+Apply the D1 migration `0003_user_profiles.sql` before deploying this release. The migration command below applies all pending migrations in order.
 
-确认 Wrangler 当前账号、D1 数据库 `undoc` 和私有 R2 桶 `undoc-assets`。本仓库已部署过，不需要重复创建。生产部署会绑定根域名，禁用 workers.dev 和版本预览地址。预览配置使用同一个 Worker 和数据资源，已有生产部署时不要用它替换生产配置。
+Check the active Wrangler account, the `undoc` D1 database, and the private `undoc-assets` R2 bucket. This project has already been deployed, so you can reuse those resources. Production binds the apex domain and disables both workers.dev and version preview URLs. **The preview configuration shares the production Worker and data.** Never deploy it over an existing production instance.
 
 ```sh
 pnpm exec wrangler whoami
@@ -98,12 +108,16 @@ pnpm build
 pnpm exec wrangler deploy --config wrangler.cloud.json --dry-run
 ```
 
-首次部署或更换工具链时，用 `node scripts/toolchain.mjs remote` 上传已构建的工具，并在清单变更后重新构建。首次发布请通过 `wrangler deploy --config wrangler.cloud.json --secrets-file <私有文件路径>` 设置 `REGISTRATION_CODE`。文件使用 JSON 格式，保存在仓库外，权限设为 0600。后续发布运行 `pnpm deploy`，Wrangler 保留已有密钥。生产环境若缺少邀请码密钥会关闭注册。可在配置生成前通过 `UNDOC_AI_MODEL` 指定模型。自选的扩展配置需保存在基础配置的 vars 中，生成的 `wrangler.cloud.json` 会被覆盖。
+On first deployment or when changing the toolchain, upload the built tools with `node scripts/toolchain.mjs remote`. Rebuild the app after any manifest change.
 
-## 运行边界
+For the first release, set `REGISTRATION_CODE` with `wrangler deploy --config wrangler.cloud.json --secrets-file <path-to-private-file>`. Use a JSON file outside the repository with permissions set to `0600`. For subsequent releases, run `pnpm deploy`. Wrangler keeps existing secrets. Production registration is disabled if the invitation code secret is missing.
 
-- 每个空间一个 SpaceDO，成员共享当前会话。所有者和编辑者可以发起对话，查看者只能读取已发布内容。冲突时保留正式库中的新版本。历史恢复会增加一个新版本。
-- 文本文件最大 512 KiB，附件最大 10 MiB，单轮暂存差异合计最大 2 MiB 或 256 个路径。导出包含已发布的文件树及文本，附件保留链接。
-- Shell 在命令成功后批量暂存文本变更。超时 15 秒，每条输出流最多 8,000 字节。未写入文件的空目录不会从客体持久化。PDF 以私有 R2 附件和 Markdown 链接交付，取消、拒绝链接、进程异常或清理失败可能留下附件，删除空间时会清理整个前缀。
-- 手动模式使用 AI SDK 7 的工具审批策略。Agents SDK 负责流式消息持久化、恢复和休眠连接。每次推理最多 12 步，每步最多 4,096 个输出 token。成本与模型、实际调用次数和 CPU 时间有关。
-- 删除空间会立即撤销访问，后台清理可重试。定期归档与 MCP 默认禁用。跨空间长任务及独立 SandboxDO 是架构中保留的扩展方向。
+To choose a model, set `UNDOC_AI_MODEL` before generating the configuration. Keep optional extension settings in `vars` in the base configuration. Each run overwrites `wrangler.cloud.json`.
+
+## Runtime limits and behavior
+
+- **Spaces and permissions.** Each space has one `SpaceDO` and one active conversation shared by members. Owners and editors can start conversations. Viewers can only read published content. On conflict, the newer published version wins. Restoring an earlier version creates a new version.
+- **Files and changes.** Each text file can be up to 512 KiB and each attachment up to 10 MiB. Staged changes per turn are limited to 2 MiB of diffs and 256 paths. Exports include the published file tree and text, with links to attachments.
+- **Shell and PDFs.** A successful command stages text changes in one batch. Each command has a 15-second timeout and an 8,000-byte limit per output stream. Empty directories created in the guest do not persist. PDFs are private R2 attachments linked from Markdown. Cancellation, rejection of the link, a process failure, or a cleanup failure can leave attachments behind. Deleting the space clears its entire R2 prefix.
+- **Model calls.** Manual review uses the AI SDK 7 tool approval policy. The Agents SDK persists streamed messages, handles recovery, and manages hibernating connections. Each turn allows up to 12 steps and 4,096 output tokens per step. Cost depends on the model, the number of calls, and CPU time.
+- **Deletion and extensions.** Deleting a space revokes access immediately. Background cleanup can retry. Scheduled archives and MCP are disabled by default. The architecture leaves room for long-running tasks across spaces and a separate `SandboxDO`.
