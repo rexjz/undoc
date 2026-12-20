@@ -2,7 +2,7 @@ import { actions, link, muted, primary, secondary } from './classes'
 import { useI18n } from './i18n'
 import { useEffect, useMemo, useState } from 'react'
 import { diffLines } from 'diff'
-import { docs, request, type Change } from './api'
+import { docs, request, withDeadline, type Change } from './api'
 import { Alert, Loading, Modal, useTask } from './ui'
 
 const added = 'bg-success-bg text-success'
@@ -30,7 +30,8 @@ export default function Review({ id, runId, summary, decide, close, connected }:
   const task = useTask()
   function load() {
     return task.run(async () => {
-      const result = await request<{ changes: Change[] }>(docs(id) + 'changes?runId=' + encodeURIComponent(runId))
+      const result = await withDeadline(signal => request<{ changes: Change[] }>(
+        docs(id) + 'changes?runId=' + encodeURIComponent(runId), 'GET', undefined, signal))
       setChanges(result.changes)
       setSelected(result.changes.map(change => change.path))
     })

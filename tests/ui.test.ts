@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { attachment, confirmSession, newPath, type DocumentFile } from '../src/web/api.ts'
+import { attachment, confirmSession, newPath, withDeadline, type DocumentFile } from '../src/web/api.ts'
 import { Documents } from '../src/web/documents.ts'
 import { claimReload } from '../src/web/recovery.tsx'
 
@@ -84,6 +84,33 @@ function fixture(t: TestContext) {
   const store = new Documents('space', 'user', true)
   return { file, gate, storage, store, writes }
 }
+
+test('a hung PUT releases the shared save lock and a late response cannot clear newer edits', async t => {
+  const { gate, store, writes } = fixture(t)
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  await store.refresh()
+  store.edit('first')
+  const saving = store.save()
+  store.edit('later')
+  t.mock.timers.tick(20_000)
+  assert.equal(await saving, false)
+  assert.equal(store.snapshot().saving, false)
+  assert.equal(store.snapshot().saveError, 'Request timed out.')
+  gate.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(store.snapshot().file?.content, 'later')
+  assert.equal(store.snapshot().dirty, true)
+  assert.equal(await store.save(), false) // late write committed, CAS catches it
+  assert.equal(writes.length, 2)
+  assert.equal(store.snapshot().conflict, true)
+})
+
+test('a suspended timer cannot let a late save through the send gate', async t => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const saving = withDeadline(async () => true, 20_000)
+  t.mock.timers.tick(20_001)
+  await assert.rejects(saving, /timed out/)
+})
 
 test('typing during a save serializes two writes with the correct base versions', async t => {
   const { file, gate, store, writes } = fixture(t)

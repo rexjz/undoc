@@ -1,4 +1,4 @@
-import { ApiError, cache, docs, message, readCache, request, type DocumentFile, type Entry } from './api'
+import { ApiError, cache, docs, message, readCache, request, withDeadline, type DocumentFile, type Entry } from './api'
 
 interface State {
   proposals?: { runId: string; path: string }[]
@@ -192,7 +192,8 @@ export class Documents {
       const file = this.state.file
       try {
         const { path, content, version } = file
-        const saved = await request<DocumentFile>(this.url + 'file', 'PUT', { path, content, version })
+        const saved = await withDeadline(signal =>
+          request<DocumentFile>(this.url + 'file', 'PUT', { path, content, version }, signal), 20_000)
         // Input received while awaiting the response belongs to the next version.
         const dirty = this.state.file.content !== content
         const current = dirty ? { ...saved, content: this.state.file.content } : saved

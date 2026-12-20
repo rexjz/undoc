@@ -17,6 +17,26 @@ export class ApiError extends Error {
   constructor(readonly status: number, detail: string) { super(detail) }
 }
 
+// Bound the caller even when the underlying work ignores abort (e.g. a
+// shared autosave). A suspended tab may deliver a response before its timer.
+export async function withDeadline<T>(work: (signal: AbortSignal) => Promise<T>, ms = 15_000): Promise<T> {
+  const controller = new AbortController()
+  const end = Date.now() + ms
+  const timeout = new Error('Request timed out.')
+  let timer: ReturnType<typeof setTimeout>
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(timeout)
+      controller.abort()
+    }, ms)
+  })
+  try {
+    const result = await Promise.race([work(controller.signal), limit])
+    if (Date.now() >= end) throw timeout
+    return result
+  } finally { clearTimeout(timer!) }
+}
+
 export async function request<T>(url: string, method = 'GET', data?: unknown, signal?: AbortSignal): Promise<T> {
   const file = data instanceof File
   let res: Response
