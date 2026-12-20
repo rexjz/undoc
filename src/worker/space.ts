@@ -179,6 +179,12 @@ export class SpaceDO extends AIChatAgent<Env> {
   override async fetch(request: Request) {
     const target = route(request)
     if (!target || this.destroyed) return json({ error: 'Forbidden' }, 403)
+    // Reconnecting sockets and history reads may race a switch by another
+    // editor while the document observer is offline. Older clients omit it.
+    const expected = new URL(request.url).searchParams.get('sessionId')
+    if ((target === 'chat' || target === 'history') && expected && expected !== this.chats.activeId) {
+      return json({error: 'Invalid conversation'}, 409)
+    }
     if (request.headers.get('upgrade')) {
       // Neither the connection id (also a socket tag) nor a different
       // transport may be selected by the client.
