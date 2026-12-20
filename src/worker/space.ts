@@ -2,10 +2,10 @@ import { isLocale } from '../locale.ts'
 import { AIChatAgent, type ChatResponseResult, type OnChatMessageOptions } from '@cloudflare/ai-chat'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { type AgentContext, type Connection, type ConnectionContext } from 'agents'
-import { classifyProviderError, withoutContinueCheckpoint } from 'agents/chat'
+import { classifyProviderError, hasPendingToolInteraction, withoutContinueCheckpoint } from 'agents/chat'
 import { createAI, type CloudflareLanguageModelId } from 'agents/models/ai-sdk'
-import { convertToModelMessages, createUIMessageStreamResponse, isToolUIPart, stepCountIs, streamText } from 'ai'
-import { applyAtFinish, requiresApproval } from './agent/apply.ts'
+import { convertToModelMessages, createUIMessageStreamResponse, InvalidToolInputError, isToolUIPart, stepCountIs, streamText } from 'ai'
+import { applyAtFinish, requiresApproval, settleTruncatedTools } from './agent/apply.ts'
 import { instructions, prompts, recentHistory, stepMessages } from './agent/context.ts'
 import { matchesReview, parseFrame, parseSubmission, route, validSelection, type Draft } from './agent/protocol.ts'
 import { Conversations } from './agent/sessions.ts'
@@ -150,6 +150,14 @@ export class SpaceDO extends AIChatAgent<Env> {
 
   private pending() {
     return this._openChatTurns().length > 0 || this.hasPendingInteraction()
+  }
+
+  // Older truncated replies can end with input-available. All our tools
+  // execute on the server, so only approvals can be waiting for a client.
+  protected override hasPendingInteraction() {
+    return hasPendingToolInteraction({
+      messages: this.messages, streaming: null, clientToolNames: new Set(), clientAnswerableToolNames: new Set(),
+    })
   }
 
   private async accessLocale(state: Identity, chat: boolean) {
@@ -361,6 +369,9 @@ export class SpaceDO extends AIChatAgent<Env> {
     const stream = result.toUIMessageStream({
       originalMessages: this.messages,
       onError(error) {
+        if (InvalidToolInputError.isInstance(error)) return language === 'zh-CN'
+          ? '工具参数不完整或格式错误，未执行此操作。'
+          : 'The tool received incomplete or invalid arguments and did not run.'
         // SSE carries only text. Preserve the SDK's in-band "overloaded"
         // classification so exhausted 429/5xx retries back off durably.
         const kind = classifyProviderError(error)
@@ -368,7 +379,7 @@ export class SpaceDO extends AIChatAgent<Env> {
           ? 'AI provider overloaded. Please retry later.'
           : 'AI request failed. Check the model configuration or retry later.'
       },
-    })
+    }).pipeThrough(settleTruncatedTools(language))
     const auto = run.auto
     if (!auto) return createUIMessageStreamResponse({ stream })
     const canPublish = async () => !!await this.accessLocale(auto.actor, true) &&

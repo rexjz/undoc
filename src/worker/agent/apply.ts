@@ -1,4 +1,4 @@
-import type { SessionLocale } from '../../locale.ts'
+import type { Locale, SessionLocale } from '../../locale.ts'
 import type { UIMessageChunk } from 'ai'
 import type { DocumentStore } from '../documents.ts'
 import { DocumentError } from '../documents/validation.ts'
@@ -7,6 +7,30 @@ import type { Draft } from './protocol.ts'
 export function requiresApproval(value?: string | boolean) {
   // Treat unknown explicit values as manual, including configuration typos.
   return value !== undefined && String(value).trim().toLowerCase() !== 'false'
+}
+
+// AI SDK emits complete inputs before it knows the finish reason, then
+// skips execution for the entire step on length. Explicitly fail those
+// calls so ai-chat doesn't persist them as waiting for client results.
+export function settleTruncatedTools(language: Locale) {
+  const pending = new Set<string>()
+  return new TransformStream<UIMessageChunk, UIMessageChunk>({
+    transform(chunk, controller) {
+      if (chunk.type === 'tool-input-available') pending.add(chunk.toolCallId)
+      if (chunk.type === 'tool-approval-request' || chunk.type === 'tool-output-denied' ||
+        chunk.type === 'tool-output-error' || (chunk.type === 'tool-output-available' && !chunk.preliminary)) {
+        pending.delete(chunk.toolCallId)
+      }
+      if (chunk.type === 'finish' && chunk.finishReason === 'length') {
+        for (const toolCallId of pending) controller.enqueue({
+          type: 'tool-output-error', toolCallId,
+          errorText: language === 'zh-CN' ? '模型输出达到长度限制，未执行此操作。'
+            : 'The model reached its output limit before the tool could run.',
+        })
+      }
+      controller.enqueue(chunk)
+    },
+  })
 }
 
 function failedTool(chunk: UIMessageChunk) {

@@ -105,8 +105,22 @@ try {
     const first = (await commits())[0]
     assert.equal(first.author, 'agent')
     assert.equal(first.summary, 'Automatic update')
+    // A length stop skips even the complete sibling. Neither call can
+    // wait on the client or prevent the next edit in the same session.
+    const before = await file()
+    await turn('truncated parallel write', () => [
+      ['write_file', {path, content:'discard'}],
+      ['edit_file', {path, find:'discard', replace:'partial'}, true],
+    ], 'failed')
+    const failed = (await history()).at(-1).parts.filter(p => p.type.startsWith('tool-'))
+    assert.deepEqual(failed.map(p => p.state), ['output-available', 'output-error', 'output-error'])
+    assert.match(failed[1].errorText, /输出达到长度限制|output limit/)
+    assert.match(failed[2].errorText, /参数不完整|invalid arguments/)
+    assert.deepEqual(await file(), before)
+    assert.deepEqual((await commits())[0], first)
     await turn('implicit edit', () => [['edit_file', {path, find:'automatic', replace:'edited'}]], 'applied')
     assert.equal((await file()).content, 'edited')
+    assert.equal((await file()).version, before.version + 1)
     await turn('implicit deletion', () => [['delete_file', {path}]], 'applied')
     assert.deepEqual((await api(docs + 'tree')).files, [])
     await api(docs + 'restore', 'POST', {id:first.id, head:(await commits())[0].id})

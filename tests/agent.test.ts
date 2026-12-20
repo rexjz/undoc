@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ModelMessage, UIMessage, UIMessageChunk } from 'ai'
-import { applyAtFinish, requiresApproval } from '../src/worker/agent/apply.ts'
+import { applyAtFinish, requiresApproval, settleTruncatedTools } from '../src/worker/agent/apply.ts'
 import { DocumentError } from '../src/worker/documents/validation.ts'
 import { compactSteps, instructions, recentHistory, stepMessages } from '../src/worker/agent/context.ts'
 import { matchesReview, parseFrame, parseSubmission, route, validSelection, type Approval, type Draft } from '../src/worker/agent/protocol.ts'
@@ -137,6 +137,28 @@ function automaticRun() {
 }
 
 const stop = {type:'finish', finishReason:'stop'} as const
+
+test('a length stop fails only unanswered server calls and preserves reviews and completed results', async () => {
+  const call = (toolCallId: string) => ({
+    type: 'tool-input-available', toolName: 'write_file', toolCallId, input: {},
+  } as const)
+  const chunks: UIMessageChunk[] = [
+    call('done'), {type:'tool-output-available', toolCallId:'done', output:{staged:true}},
+    call('failed'), {type:'tool-output-error', toolCallId:'failed', errorText:'failed'},
+    {...call('review'), toolName:'commit_staging'},
+    {type:'tool-approval-request', toolCallId:'review', approvalId:'approval'},
+    call('skipped'),
+  ]
+  const finish = {type:'finish', finishReason:'length'} as const
+  const output: UIMessageChunk[] = []
+  await new ReadableStream<UIMessageChunk>({start(controller) {
+    for (const chunk of [...chunks, finish]) controller.enqueue(chunk)
+    controller.close()
+  }}).pipeThrough(settleTruncatedTools('zh-CN')).pipeTo(new WritableStream({write(chunk) { output.push(chunk) }}))
+  assert.deepEqual(output, [...chunks, {
+    type:'tool-output-error', toolCallId:'skipped', errorText:'模型输出达到长度限制，未执行此操作。',
+  }, finish])
+})
 
 test('automatic is the default for new runs only, with an explicit manual opt-in', () => {
   assert.equal(requiresApproval(), false)

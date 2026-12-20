@@ -20,7 +20,7 @@ export function fixture(plan) {
       if (!runId) throw new Error('Expected a server-assigned run ID')
       const turn = calls.filter(c => c.runId === runId)
       const shell = JSON.stringify(prompt).includes('run_bash')
-      const [name, args] = (plan ? plan.steps(runId) : [
+      const [name, args, truncatedSibling] = (plan ? plan.steps(runId) : [
         shell
           ? ['run_bash', { script: 'cd /workspace && printf "草稿" > review.md' }]
           : ['write_file', { path: 'review.md', content: '草稿' }],
@@ -41,10 +41,14 @@ export function fixture(plan) {
       if (name) {
         write({ tool_calls: [{ index: 0, id: crypto.randomUUID(), type: 'function',
           function: { name, arguments: JSON.stringify(args) } }] })
+        if (truncatedSibling) {
+          write({ tool_calls: [{ index: 1, id: crypto.randomUUID(), type: 'function',
+            function: { name: 'write_file', arguments: '{"path":"draft.md","content":"unfinished' } }] })
+        }
       } else {
         write({ content: 'Review complete.' })
       }
-      write({}, name ? 'tool_calls' : plan?.finishReason ?? 'stop')
+      write({}, truncatedSibling ? 'length' : name ? 'tool_calls' : plan?.finishReason ?? 'stop')
       res.end('data: [DONE]\n\n')
     } catch (error) {
       console.error(error.message)
