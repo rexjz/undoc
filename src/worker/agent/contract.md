@@ -1,6 +1,6 @@
 # Space chat integration
 
-Only mount chat for owners and editors. Use `useAgent({agent:"space-do",name:spaceId})` from `agents/react` and `useAgentChat({agent,syncMessagesToServer:false})` from `@cloudflare/ai-chat/react`. Keep the default history fetch, resume and server auto-continuation. Use `sendMessage({text})`, `stop()` and the approval helper below. Client transcript replacement, clearHistory, regenerate, file parts and custom client tools are disabled. The server accepts a single new user text part up to 16,000 characters and ignores client history. To avoid sending large transcripts back with each prompt, use `prepareSendMessagesRequest: ({messages}) => ({body:{messages:messages.slice(-1),sessionId:activeId}})`.
+Only mount chat for owners and editors. Use `useAgent({agent:"space-do",name:spaceId,query:{sessionId:activeId}})` from `agents/react` and `useAgentChat({agent,syncMessagesToServer:false,getInitialMessages:null,messages:history})` from `@cloudflare/ai-chat/react`. Keep default resume and server auto-continuation. Use `sendMessage({id,role:"user",parts:[{type:"text",text}]})`, `stop()` and the approval helper below. Client transcript replacement, clearHistory, regenerate, file parts and custom client tools are disabled. The server accepts a single new user text part up to 16,000 characters and ignores client history. To avoid sending large transcripts back with each prompt, use `prepareSendMessagesRequest: ({messages}) => ({body:{messages:messages.slice(-1),sessionId:activeId}})`.
 
 ## Sessions
 
@@ -10,6 +10,8 @@ Use these endpoints under `/agents/space-do/:id` with same-origin credentials.
 - POST `/sessions` with JSON `{title?:string}` creates and activates a session. POST `/sessions` with `{id:string}` switches. Both return the same shape as GET. Show the server error on 409 during streaming or pending review.
 - Creation snapshots the authenticated profile. An unbound default session (`null`) uses the first admitted sender's profile. Pre-upgrade histories keep their original reply policy (`legacy`). An inactive pre-upgrade row may still be null until first restored. Never infer a bound language from a connected browser. Client locale and instructions are ignored. A supplied `sessionId` must match the active session.
 - One active session per space, shared across tabs and editors. Refetch sessions on document socket `{"type":"sessions-changed"}`. Remount chat keyed by space and activeId on change.
+- Load `GET /get-messages?sessionId=<activeId>` before mounting the SDK. Both history and socket upgrades reject a mismatched session ID. Reconnect remounts the client, reloads history and lets the SDK probe for a resumable stream. Only an explicit Stop should cancel a server turn.
+- Bound session, history and review requests to 15 seconds, each document PUT and the total pre-send save wait to 20 seconds. A save timeout leaves the document draft intact. After 30 seconds without a first reply or recovery update, or 60 seconds without stream progress, offer reconnect. Silence alone never triggers a send, approval or cancellation.
 
 ## Automatic saves
 
@@ -50,6 +52,8 @@ pnpm exec wrangler d1 migrations apply DB --config tests/agent.wrangler.jsonc --
 pnpm exec wrangler dev --config tests/agent.wrangler.jsonc --local --persist-to .wrangler/agent-test --port 18313 --inspector-port 19313 --var AI_MODEL:test --var AI_BASE_URL:http://127.0.0.1:19384/v1 --var AI_API_KEY:unused
 TEST_PORT=18313 TEST_PROVIDER_PORT=19384 node tests/acceptance/review.mjs --auto
 ```
+
+For browser fault injection, build with `pnpm build` and use the root Wrangler config with fresh local migrations and the same loopback variables in automatic mode. Run `BENCH_DEPS=/path/to/node_modules node tests/chat-recovery.local.mjs` with Playwright Core and Chromium installed. The test runs its own provider on port 19384.
 
 Restart the same dev server with `--var AI_REQUIRE_APPROVAL:true` appended for the manual tests.
 

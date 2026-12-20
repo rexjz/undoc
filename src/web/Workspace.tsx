@@ -1,4 +1,5 @@
 import { Appearance } from './Appearance'
+import type { ChatDraft } from './Assistant'
 import { actions, danger, hint, link, menuItem, muted, notice, primary, rows, secondary, segment, segments, topbar } from './classes'
 import { errorText } from './errors'
 import { LanguageSwitch, useI18n, usePageTitle } from './i18n'
@@ -42,6 +43,7 @@ export default function Workspace({ user, space, spaces, create, select, removed
   const writable = space.role !== 'viewer'
   const owner = space.role === 'owner'
   const [store] = useState(() => new Documents(space.id, user.id, writable))
+  const [drafts] = useState(() => new Map<string, ChatDraft>())
   const state = useSyncExternalStore(store.subscribe, store.snapshot)
   const { file, files, dirty, saving, saveError, conflict, error, online, loading } = state
   const compact = useCompact()
@@ -280,7 +282,7 @@ export default function Workspace({ user, space, spaces, create, select, removed
     </section>
     {writable && right && <aside tabIndex={-1} aria-label={t.assistant} className="flex w-[clamp(318px,29vw,480px)] min-w-0 flex-none flex-col overflow-auto border-l border-line bg-canvas compact:fixed compact:inset-y-0 compact:right-0 compact:z-20 compact:w-[min(100vw,430px)]">
       <Boundary fallback={<div className={hint}>{t.assistantError}<button className={link} onClick={() => showRight(false)}>{t.closeAssistant}</button></div>}>
-        <Suspense fallback={<Loading />}><Assistant id={space.id} path={file?.path} revision={state.sessions}
+        <Suspense fallback={<Loading />}><Assistant id={space.id} path={file?.path} revision={state.sessions} drafts={drafts}
           hide={() => showRight(false)} save={store.save} open={open} /></Suspense>
       </Boundary>
     </aside>}

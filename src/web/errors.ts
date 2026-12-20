@@ -56,6 +56,7 @@ const serverErrors = {
   'Network error': '网络连接失败，请检查网络后重试',
   'Request timed out.': '请求超时，请检查连接后重试。',
   'Save not confirmed. Nothing was sent. Check the document before trying again.': '未确认文档已保存，本次未发送。请检查文档后重试。',
+  'Chat changed during save. Nothing was sent.': '保存期间对话已变化，本次未发送。',
   'Save the current document before continuing.': '请先处理当前文档的保存问题',
   'Wait for the attachment to finish uploading.': '请等待附件上传完成',
   'Connection lost. Please try again.': '连接已断开，请重试',
