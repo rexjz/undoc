@@ -53,6 +53,8 @@ UnDoc supports English and Simplified Chinese. The sign-in and registration page
 
 New conversations use the creator's account language. The default conversation gets its language when someone sends the first prompt. Changing the interface language leaves existing prompts, suggested next steps, and history unchanged. Conversations with messages from before the upgrade continue to follow the sender's language. See [Language preferences, migration, and verification](docs/i18n.md).
 
+<a name="助手保存策略"></a>
+
 ## How the assistant saves changes
 
 Space owners and editors can use the built-in assistant. The assistant stages changes during each turn. When the model finishes normally, the server rechecks the sender's session and edit permissions, then saves the entire batch as one version. The assistant can supply a summary with `commit_staging`. Otherwise, UnDoc generates one automatically.
