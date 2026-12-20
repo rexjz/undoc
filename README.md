@@ -2,7 +2,7 @@
 
 [简体中文](./README.zh-CN.md)
 
-> A document agent powered by unkernel and Cloudflare Workers.
+> Durable FS, On-Demand OS
 
 UnDoc (`undoc.sh`) is a technical demo of a document agent built with `unkernel` and Cloudflare Workers. Manage folders on the left, edit and preview standard Markdown and plain text in the center, and ask the assistant on the right to find or rewrite documents. When a task calls for a script, the assistant runs it in the workspace with `run_bash`.
 

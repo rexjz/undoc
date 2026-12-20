@@ -2,7 +2,7 @@
 
 [English](./README.md)
 
-> A document agent powered by unkernel and Cloudflare Workers.
+> Durable FS, On-Demand OS
 
 UnDoc（`undoc.sh`）是由 `unkernel` 与 Cloudflare Workers 驱动的文档 Agent 技术演示。左栏管理目录，中栏编辑和预览标准 Markdown 及纯文本文件，右栏内置 Agent 负责检索、改写文档，并在需要脚本处理时调用 `run_bash` 操作工作区。
 
