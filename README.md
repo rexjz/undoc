@@ -1,8 +1,33 @@
 # UnDoc
 
-个人 Markdown 知识库。登录后创建空间，在左栏管理文件，中间编辑和预览，右侧让 AI 检索、分析或修改文档。**内置助手默认自动保存新增、修改和删除**，包括 Linux 沙盒对工作区文件的改动。可从侧栏「版本历史」恢复整个空间的先前版本。
+> **A document agent powered by unkernel and Cloudflare Workers.**
+> 由 `unkernel` 与 Cloudflare Workers 驱动的文档 Agent（可运行技术 Demo，运行于 `undoc.sh`）。
+
+在左栏管理目录、中栏编辑和预览标准 Markdown（及 `.csv` / `.json` 等纯文本文件），在右栏让内置 Agent 检索、改写文档，或在需要脚本、统计与排版时调用 `run_bash`，于**服务端**按需拉起一颗 64 MiB Linux 沙盒操作工作区。
+
+- **标准 Markdown 工作区**：纯文本文件树，无私有块模型，也不把 Markdown 当作可自行执行的笔记本。**内置助手默认在对话正常结束时原子保存新增、修改和删除**（含沙盒产物），可随时从侧栏「版本历史」恢复整个空间的先前版本。
+- **Cloudflare Workers**：单共享 Worker 处理路由与鉴权，全局 D1 存用户和空间索引；每个空间对应独立 Durable Object（`SpaceDO`，基于 `@cloudflare/ai-chat` 与 Vercel AI SDK），在同库 SQLite 内承载文档、FTS5 索引、暂存区、版本历史与可恢复对话；R2 存放附件、导出 PDF 与只读工具链。
+- **`unkernel` Linux 沙盒**：编译为 WebAssembly 的真实 Linux 7.x 内核（`aarch64` 解释器，运行在 Cloudflare Workers 服务端而非浏览器端）。每次 `run_bash` 在 `SpaceDO` 内启动全新、单核、无 JIT、无外网、64 MiB 内存、限时 15 秒的客体，通过 `9p`（copy-on-write）挂载 `/workspace` 与只读 `/opt/bin`（`bash`、`rg`、`jq`、`awk`、`sed`、`diff`、`sqlite3`、`qjs`、`micropython`、`tcc`、`typst`）。这不是供人工直接交互的任意终端，且仅在退出码为 `0` 时暂存工作区变更。
 
 [架构设计](docs/architecture/undoc-architecture-design.md) · [会话和审批协议](src/worker/agent/contract.md) · [MCP 和定期归档](docs/extensions.md)
+
+## 快速演示
+
+进入任意空间（空空间或已有笔记均可，无需外部网络或凭据），将下面任意一条指令直接发给右侧助手，即可在一轮内验证标准 Markdown、`9p` `/workspace` 叠加、`unkernel` 真 Linux 7.x 无外网沙盒与版本历史回滚：
+
+**English（默认会话）**：
+
+```text
+Inspect the Markdown files in this space (if it is empty, first create 3 short engineering notes under notes/ with #tags and - [ ] tasks). Then use run_bash in the unkernel Linux sandbox to: (1) print `uname -srm`, `/proc/net/dev` (confirming only loopback), and the tools under `/opt/bin`; (2) scan the Markdown files to count #tags and list open `- [ ]` tasks, writing a clean Markdown table to `summary.md`; (3) if `typst` exists in `/opt/bin`, compile the same English summary into a one-page `summary.pdf`. Commit the batch with a concise version summary.
+```
+
+**简体中文**：
+
+```text
+检查当前空间里的 Markdown 文件（如果空间为空，先在 notes/ 下创建 3 篇简短的工程笔记，包含 #标签 和 `- [ ]` 待办项）。然后调用 run_bash 在 unkernel Linux 沙盒中完成三件事：（1）输出 `uname -srm`、`/proc/net/dev`（确认仅有回环网卡）以及 `/opt/bin` 下的可用工具；（2）用命令行脚本统计全部 Markdown 中的标签频次与未完成待办，写入带表格的 `summary.md`；（3）如果 `/opt/bin` 中有 `typst`，再用英文标题和统计表把同一份汇总编译成单页 `summary.pdf`。完成后按规范提交简短的版本摘要。
+```
+
+展开回复中的 `run_bash` 工具卡片可核对 `Linux 7.x ... aarch64` 与仅 `lo:` 回环网卡输出；文件树会生成 `summary.md`（若环境已加载 `/opt/bin/typst`，还会生成指向 R2 附件的 `summary.pdf.md`）；打开侧栏「版本历史」可一键回滚整轮改动。本地未构建可选 `/opt` 工具链时，指令会自动跳过 `typst` 并凭基础 BusyBox 完成前两步。
 
 ## 本地开发
 
