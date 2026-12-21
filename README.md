@@ -14,6 +14,13 @@ A successful command stages its changes. **By default, the assistant saves all c
 
 [Architecture](docs/architecture/undoc-architecture-design.md) · [Sessions and approvals](src/worker/agent/contract.md) · [MCP and scheduled archives](docs/extensions.md)
 
+## Open-source credits
+
+- **Linux and filesystems.** [unkernel](https://github.com/pithings/unkernel) runs [Linux](https://github.com/torvalds/linux) in WebAssembly. Its kernel port builds on [linux-wasm](https://github.com/joelseverin/linux-wasm). UnDoc implements unkernel's `Fs` interface for two 9p mounts, a copy-on-write `/workspace` and a read-only `/opt` backed by R2.
+- **Chat and sessions.** [Cloudflare Agents SDK](https://github.com/cloudflare/agents) provides the `AIChatAgent` base class for `SpaceDO`, persistent chat sessions, and stream resumption after reconnecting.
+- **Model and tool calls.** UnDoc uses the [Vercel AI SDK](https://github.com/vercel/ai) to stream model responses and run multi-step tool calls. [Zod](https://github.com/colinhacks/zod) validates tool inputs and incoming chat messages.
+- **Guest tools.** [BusyBox](https://github.com/vda-linux/busybox_mirror) supplies the base shell and utilities. The optional toolchain includes [Bash](https://savannah.gnu.org/git/?group=bash), [QuickJS](https://github.com/bellard/quickjs), [MicroPython](https://github.com/micropython/micropython), and [TinyCC](https://repo.or.cz/w/tinycc.git) for running or compiling code. [ripgrep](https://github.com/BurntSushi/ripgrep), [jq](https://github.com/jqlang/jq), and [SQLite](https://github.com/sqlite/sqlite) handle search and data processing. [Typst](https://github.com/typst/typst) generates PDFs.
+
 ## Quick demo
 
 On an instance with a model enabled, create an empty test space and send either prompt below to the assistant on the right. Try working with Markdown files, running commands in the server-side `unkernel` Linux sandbox, and restoring a previous version. Both prompts tell the assistant to stop if any target already exists, so it won't overwrite your files.

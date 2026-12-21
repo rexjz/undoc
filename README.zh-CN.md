@@ -12,6 +12,13 @@ UnDoc（`undoc.sh`）是由 `unkernel` 与 Cloudflare Workers 驱动的文档 Ag
 
 [架构设计](docs/architecture/undoc-architecture-design.md) · [会话和审批协议](src/worker/agent/contract.md) · [MCP 和定期归档](docs/extensions.md)
 
+## 开源致谢
+
+- **Linux 与文件系统**　[unkernel](https://github.com/pithings/unkernel) 在 WebAssembly 中运行 [Linux](https://github.com/torvalds/linux)，其内核移植工作基于 [linux-wasm](https://github.com/joelseverin/linux-wasm)。UnDoc 实现了 unkernel 的 `Fs` 接口，通过 9p 挂载写时复制的工作区 `/workspace`，并将 R2 中的工具以只读方式挂载到 `/opt`。
+- **对话与会话管理**　[Cloudflare Agents SDK](https://github.com/cloudflare/agents) 提供了 `SpaceDO` 的基类 `AIChatAgent`，用于持久化会话，并在断线重连后继续传输回复。
+- **模型与工具调用**　UnDoc 使用 [Vercel AI SDK](https://github.com/vercel/ai) 流式接收模型回复并执行多步工具调用，使用 [Zod](https://github.com/colinhacks/zod) 校验工具参数和收到的对话消息。
+- **沙盒工具**　[BusyBox](https://github.com/vda-linux/busybox_mirror) 提供基础 Shell 和常用命令。在可选工具链中，[Bash](https://savannah.gnu.org/git/?group=bash)、[QuickJS](https://github.com/bellard/quickjs)、[MicroPython](https://github.com/micropython/micropython) 和 [TinyCC](https://repo.or.cz/w/tinycc.git) 用于运行或编译代码，[ripgrep](https://github.com/BurntSushi/ripgrep)、[jq](https://github.com/jqlang/jq) 和 [SQLite](https://github.com/sqlite/sqlite) 用于搜索和数据处理，[Typst](https://github.com/typst/typst) 用于导出 PDF。
+
 ## 快速演示
 
 在已启用模型的实例上新建一个空白测试空间，把下面任一指令发给右侧助手，即可体验标准 Markdown 文件、服务端 `unkernel` Linux 沙盒与版本历史回滚。若空间内已存在同名文件，指令会要求助手立即停止，避免覆盖已有文档。
