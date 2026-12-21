@@ -14,12 +14,11 @@ A successful command stages its changes. **By default, the assistant saves all c
 
 [Architecture](docs/architecture/undoc-architecture-design.md) · [Sessions and approvals](src/worker/agent/contract.md) · [MCP and scheduled archives](docs/extensions.md)
 
-## Open-source credits
+## Special thanks
 
-- **Linux and filesystems.** [unkernel](https://github.com/pithings/unkernel) runs [Linux](https://github.com/torvalds/linux) in WebAssembly. Its kernel port builds on [linux-wasm](https://github.com/joelseverin/linux-wasm). UnDoc implements unkernel's `Fs` interface for two 9p mounts, a copy-on-write `/workspace` and a read-only `/opt` backed by R2.
-- **Chat and sessions.** [Cloudflare Agents SDK](https://github.com/cloudflare/agents) provides the `AIChatAgent` base class for `SpaceDO`, persistent chat sessions, and stream resumption after reconnecting.
-- **Model and tool calls.** UnDoc uses the [Vercel AI SDK](https://github.com/vercel/ai) to stream model responses and run multi-step tool calls. [Zod](https://github.com/colinhacks/zod) validates tool inputs and incoming chat messages.
-- **Guest tools.** [BusyBox](https://github.com/vda-linux/busybox_mirror) supplies the base shell and utilities. The optional toolchain includes [Bash](https://savannah.gnu.org/git/?group=bash), [QuickJS](https://github.com/bellard/quickjs), [MicroPython](https://github.com/micropython/micropython), and [TinyCC](https://repo.or.cz/w/tinycc.git) for running or compiling code. [ripgrep](https://github.com/BurntSushi/ripgrep), [jq](https://github.com/jqlang/jq), and [SQLite](https://github.com/sqlite/sqlite) handle search and data processing. [Typst](https://github.com/typst/typst) generates PDFs.
+Thanks to Pooya Parsa for [unkernel](https://github.com/pithings/unkernel) and to the developers who showed us how to run it on Cloudflare Workers. [oscartbeaumont/unkernel-rust-workers](https://github.com/oscartbeaumont/unkernel-rust-workers) guided our approach to trimming the kernel image and running on one CPU without a JIT. [ivarvong/unkernel-worker](https://github.com/ivarvong/unkernel-worker) showed how to boot Linux inside a Durable Object.
+
+[acoyfellow/spore](https://github.com/acoyfellow/spore) pairs Linux with a persistent workspace in one Durable Object. [vakharwalad23/backspin](https://github.com/vakharwalad23/backspin) shows how to compare file changes and restore a machine from a checkpoint. These examples inspired UnDoc’s persistent workspace and document version history.
 
 ## Quick demo
 
